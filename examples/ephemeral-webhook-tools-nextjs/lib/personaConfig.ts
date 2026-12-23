@@ -84,6 +84,7 @@ export function buildPersonaConfig(userId: string, expiresInSeconds = 3600) {
   return {
     name: "Alex",
     avatarId: process.env.ANAM_AVATAR_ID,
+    avatarModel: "cara-4.1-express",
     voiceId: process.env.ANAM_VOICE_ID,
     llmId: process.env.ANAM_LLM_ID,
     systemPrompt: buildSystemPrompt(),

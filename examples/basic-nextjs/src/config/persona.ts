@@ -13,8 +13,8 @@ export const personaConfig = {
   voiceId: "6bfbe25a-979d-40f3-a92b-5394170af54b", // Cara (female)
 
   // LLM - the AI model powering conversations
-  // gpt-4.1-mini is a good balance of speed and quality
-  llmId: "0934d97d-0c3a-4f33-91b0-5e136a0ef466", // gpt-4.1-mini
+  // GPT OSS 120B is fast and reliable at calling tools
+  llmId: "a7cf662c-2ace-4de1-a21e-ef0fbf144bb7", // GPT OSS 120B
 
   // System prompt - defines the avatar's personality and behavior
   systemPrompt: `You are a friendly AI assistant. Keep your responses concise and conversational.`,

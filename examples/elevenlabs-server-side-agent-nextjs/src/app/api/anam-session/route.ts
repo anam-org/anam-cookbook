@@ -104,8 +104,8 @@ export async function POST(request: Request) {
 
     // Create an Anam session token with the ElevenLabs agent settings.
     const sessionTokenBody = {
-      // The token allows 3 session starts, because the SDK retries a failed
-      // start up to 3 times, and must be used within 5 minutes. To cap how
+      // The token allows 3 session starts, because the SDK tries to
+      // start up to 3 times in all, and must be used within 5 minutes. To cap how
       // long each session runs, add maxSessionLengthSeconds to personaConfig.
       maxSessions: 3,
       expiresInSeconds: 300,

@@ -1,5 +1,5 @@
 const defaultVoiceId = "6af524f7-68e3-4ecd-933d-c06e3d8ef9b8";
-const defaultLlmId = "0934d97d-0c3a-4f33-91b0-5e136a0ef466";
+const defaultLlmId = "a7cf662c-2ace-4de1-a21e-ef0fbf144bb7";
 const defaultAvatarModel = "cara-4-latest";
 
 export function buildPersonaConfig() {

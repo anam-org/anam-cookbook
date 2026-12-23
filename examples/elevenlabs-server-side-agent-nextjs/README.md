@@ -30,13 +30,13 @@ Client (Anam JS SDK) ──WebRTC──▶ Anam ◀──WebSocket──▶ Elev
 
 ## Setup
 
-You need Node.js 20.9 or newer, an Anam API key, and an ElevenLabs account with a configured conversational agent.
+You need Node.js 20.9 or newer, pnpm 10 or newer, an Anam API key, and an ElevenLabs account with a configured conversational agent.
 
 ### Configure an ElevenLabs agent
 
 1. Go to [elevenlabs.io](https://elevenlabs.io) → **Agents** → **Create Agent**
 2. Configure your agent's system prompt and personality
-3. Under **Agent Voice**, select **V3 Conversational** as the TTS model (enables expressive mode)
+3. Under **Agent Voice**, select **Eleven v4 Turbo** as the TTS model (enables expressive mode)
 4. Copy the **Agent ID**
 
 ### Enable Director Notes
@@ -81,7 +81,7 @@ The integration maps these ElevenLabs tags:
 | `angry` | `[angrily]`, `[furious]`, `[intensely]` |
 | `distressed` | `[nervous]`, `[fearful]`, `[scared]` |
 
-This table is the complete alias list that Anam recognizes. ElevenLabs supports other audio tags, but Anam does not map them to Director Notes. Recognized tags are removed from the visible transcript. Other bracketed tags remain ordinary text.
+This table is the complete alias list that Anam recognizes. Anam's own cue names in the left column also work as tags, for example `[happy]`, `[sad]` or `[curious]`. ElevenLabs supports other audio tags, but Anam does not map them to Director Notes. Recognized tags are removed from the visible transcript. Other bracketed tags remain ordinary text.
 
 The page listens for `DIRECTOR_NOTE_CUE_APPLIED` and shows the normalized cue, such as `laughter`, when the avatar applies it. See the [Anam Director Notes docs](https://anam.ai/docs/personas/director-notes) for cue configuration and the [ElevenLabs Expressive mode docs](https://elevenlabs.io/docs/eleven-agents/customization/voice/expressive-mode) for v3 voice behavior.
 

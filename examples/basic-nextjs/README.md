@@ -31,6 +31,8 @@ npm run dev
 
 4. Open [http://localhost:3000](http://localhost:3000) in your browser.
 
+This is a local demo. The session-token endpoint has no authentication or usage limits. Do not expose it publicly until you add both; anyone who can reach it can create sessions charged to your Anam account.
+
 ## Customizing your persona
 
 Edit `src/config/persona.ts` to customize your avatar:
@@ -44,7 +46,7 @@ export const personaConfig = {
   voiceId: "6bfbe25a-979d-40f3-a92b-5394170af54b",
 
   // LLM - the AI model powering conversations
-  llmId: "0934d97d-0c3a-4f33-91b0-5e136a0ef466",
+  llmId: "a7cf662c-2ace-4de1-a21e-ef0fbf144bb7",
 
   // System prompt - defines personality and behavior
   systemPrompt: `You are a friendly AI assistant.`,
@@ -61,14 +63,13 @@ This example uses an **ephemeral persona** - the avatar configuration is defined
 
 The API route generates a session token using your persona config. This keeps your API key private on the server.
 
-### Avatar component (`src/components/AvatarPlayer.tsx`)
+### Avatar component (`src/components/PersonaPlayer.tsx`)
 
 The component handles:
 - Fetching a session token from the API route
 - Creating an Anam client with `createClient(sessionToken)`
 - Streaming the avatar video to a `<video>` element
 - Listening for events (connection status, message updates)
-- Sending text messages with `sendUserMessage()`
 
 ## Key SDK methods
 

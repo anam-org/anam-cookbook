@@ -11,6 +11,8 @@ export async function GET() {
     state,
     scope: [
       "https://www.googleapis.com/auth/calendar.events",
+      // find_free_time: freebusy.query doesn't accept calendar.events
+      "https://www.googleapis.com/auth/calendar.freebusy",
       "https://www.googleapis.com/auth/userinfo.email",
     ],
   });

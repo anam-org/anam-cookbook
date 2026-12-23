@@ -33,6 +33,8 @@ pnpm dev
 
 Open [http://localhost:3000](http://localhost:3000), start the conversation, and the hidden Anam video stream will be keyed into the canvas layer.
 
+This is a local demo. The session-token endpoint has no authentication or usage limits. Do not expose it publicly until you add both; anyone who can reach it can create sessions charged to your Anam account.
+
 ## How it works
 
 - `scripts/create-avatar.mjs` calls `POST https://api.anam.ai/v1/avatars` with multipart form data.
