@@ -1,0 +1,419 @@
+---
+title: Create custom avatars through the API
+description: "Turn a photo into an Anam avatar from your own code, handle refused photos, limits and dropped connections, then use the avatar in a persona."
+tags: [avatar, javascript]
+difficulty: intermediate
+sdk: javascript
+date: 2026-12-23
+authors: [smidge]
+authorNames: { smidge: Harry Smaje }
+---
+
+# Create custom avatars through the API
+
+You can create a custom avatar in Anam Lab by uploading a photo. If you need one for each of your presenters, customers or courses, you'll want to do it from code instead.
+
+In this recipe we'll build a small Node.js script that uploads a photo, waits for the avatar, and gives it to a persona. It also has to cope when a photo is refused, you reach a limit, or the connection drops halfway.
+
+The complete code is at [examples/custom-avatars-node](https://github.com/anam-org/anam-cookbook/tree/main/examples/custom-avatars-node). It has no runtime dependencies, and its tests run against a stand-in for the API, so you can try those without a key.
+
+## Prerequisites
+
+- Node.js 22.18 or later, which runs TypeScript files directly
+- pnpm
+- An API key from [Anam Lab](https://lab.anam.ai) that's allowed to write avatars and personas
+- A photo of someone who has agreed to become an avatar
+
+## Choose a photo
+
+Anam makes the avatar from one photo, so the photo decides most of the result. It has to meet these rules:
+
+- A JPEG, PNG or WebP file of up to 4.5MB. iPhone photos are often HEIC, so convert those first.
+- No more than 100 megapixels.
+- Exactly one human face. Cartoons, animals and statues often fail because the avatar model can't find a face to animate.
+
+For a good avatar, also use a square image of at least 1152x1152. The person should look relaxed, with their mouth closed and hands out of view, against a plain background. Leave space around their head and shoulders, because Anam crops the square for landscape and portrait video. Our [best practices page](https://anam.ai/docs/personas/avatars/custom-avatar-best-practices) has more on this.
+
+## Run the example
+
+```bash
+git clone https://github.com/anam-org/anam-cookbook.git
+cd anam-cookbook/examples/custom-avatars-node
+pnpm install
+cp .env.example .env
+```
+
+Add your API key to `.env`:
+
+```bash
+ANAM_API_KEY=your_anam_api_key
+```
+
+Then create an avatar. The second argument is its name, which needs 3 to 50 characters:
+
+```bash
+pnpm create-avatar ./photo.jpg "Sam 1042"
+```
+
+When it's done you'll see something like this:
+
+```text
+Creating the avatar. This can take a few minutes.
+Ready: Sam 1042
+Avatar ID: 11111111-1111-4111-8111-111111111111
+Waiting for the preview clip. You can use the avatar already.
+Preview: https://...
+```
+
+## Call the API
+
+Let's look at how it works. Every request goes through one function in `src/anam.ts`. It adds the API key and turns any failed response into an error that keeps the details we'll need later:
+
+```typescript
+/** Calls the Anam API and throws an AnamApiError for anything but a 2xx. */
+export async function anam<T>(path: string, init: RequestInit = {}, timeoutMs = 30_000): Promise<T> {
+  const apiKey = process.env.ANAM_API_KEY;
+  if (!apiKey) throw new Error("Set ANAM_API_KEY in .env first.");
+
+  const response = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: { ...init.headers, Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new AnamApiError(response.status, body, response.headers.get("Retry-After"));
+  }
+  return body as T;
+}
+```
+
+`AnamApiError` holds the HTTP status, the message, and up to three more things: a `code` your program can act on, the `Retry-After` header, and a `rateLimit` object when you've reached a limit.
+
+```typescript
+export class AnamApiError extends Error {
+  status: number;
+  code: string | undefined;
+  retryAfterSeconds: number | undefined;
+  rateLimit: RateLimit | undefined;
+
+  constructor(status: number, body: Record<string, unknown>, retryAfter: string | null) {
+    // Validation errors name the field in summary. Everything else uses error.
+    super(String(body.summary ?? body.error ?? `Anam answered ${status}`));
+    this.name = "AnamApiError";
+    this.status = status;
+    this.code = typeof body.code === "string" ? body.code : undefined;
+    this.rateLimit = body.rateLimit as RateLimit | undefined;
+    this.retryAfterSeconds = retryAfter ? Number(retryAfter) : undefined;
+  }
+}
+```
+
+This code reads `ANAM_API_KEY`, so it must only run on your server. Anyone who has the key can create avatars and start sessions on your account.
+
+## Upload the photo
+
+In `src/avatars.ts`, `readPhoto` checks the file type and size first. Both would be refused by the API anyway, and it's quicker to find out before the upload:
+
+```typescript
+const MAX_BYTES = 4.5 * 1024 * 1024;
+const TYPES: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+};
+
+/** Reads a photo and checks what Anam would refuse before you upload it. */
+export async function readPhoto(path: string): Promise<File> {
+  const type = TYPES[extname(path).toLowerCase()];
+  if (!type) throw new Error("Use a JPEG, PNG or WebP photo.");
+  const bytes = await readFile(path);
+  if (bytes.byteLength > MAX_BYTES) throw new Error("Use a photo of 4.5MB or less.");
+  return new File([bytes], basename(path), { type });
+}
+```
+
+Then we send it to the [Create Avatar endpoint](https://anam.ai/docs/api-reference/avatars/create-avatar) as a form:
+
+```typescript
+/** One creation request. Anam answers when the avatar is ready to use. */
+export function createAvatar(photo: File, displayName: string): Promise<Avatar> {
+  const form = new FormData();
+  form.append("displayName", displayName);
+  form.append("avatarModel", "cara-4.1-express");
+  form.append("imageFile", photo);
+  return anam<Avatar>("/v1/avatars", { method: "POST", body: form }, 4 * 60_000);
+}
+```
+
+Don't set the `Content-Type` header yourself here. `fetch` adds it along with the form boundary.
+
+If the photo is already online, you can send JSON with an `imageUrl` in place of the file. The URL has to be public and download within 30 seconds:
+
+```typescript
+const avatar = await anam<Avatar>(
+  "/v1/avatars",
+  {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      displayName: "Sam 1042",
+      avatarModel: "cara-4.1-express",
+      imageUrl: "https://example.com/sam.jpg",
+    }),
+  },
+  4 * 60_000,
+);
+```
+
+## Wait for it to finish
+
+There's no job ID to poll. The request stays open while Anam checks the photo and builds the avatar, and a `201` response means it's ready for a session. That can take a few minutes, so we allow four.
+
+A request that long can outlive its connection. Your process might restart, or a proxy in between might give up at 60 seconds. The avatar may still be created, and if you send the photo again you could end up with two.
+
+To avoid that, we use the avatar's name as a key. Give each one a unique name, such as the person's name plus your own record ID, and look for that name before creating anything:
+
+```typescript
+/** Finds one of your avatars by its exact name. */
+export async function findAvatar(displayName: string): Promise<Avatar | undefined> {
+  // search also matches parts of names, so look through every page.
+  for (let page = 1; ; page++) {
+    const query = new URLSearchParams({
+      search: displayName,
+      onlyOneShot: "true",
+      perPage: "100",
+      page: String(page),
+    });
+    const { data } = await anam<{ data: Avatar[] }>(`/v1/avatars?${query}`);
+    const match = data.find((avatar) => avatar.displayName === displayName);
+    if (match || data.length < 100) return match;
+  }
+}
+```
+
+The API's `search` also matches partial names and descriptions, so a search for "Sam 1" finds "Sam 10" too. That's why we compare the whole name and look through every page.
+
+The name has to change when the photo does. If you run the script with a new photo and an old name, you'll get the old avatar back.
+
+If we lose the connection, we look for the avatar every 10 seconds instead of posting again:
+
+```typescript
+/** Looks for the avatar until it appears or the time runs out. */
+async function waitForAvatar(displayName: string, pollMs: number, tries: number) {
+  for (let i = 0; i < tries; i++) {
+    const avatar = await findAvatar(displayName).catch(() => undefined);
+    if (avatar) return avatar;
+    await sleep(pollMs);
+  }
+  return undefined;
+}
+
+/** True when the avatar may exist, or may still be on its way. */
+function outcomeIsUnknown(error: unknown) {
+  if (!(error instanceof AnamApiError)) return true; // Timeout or dropped connection.
+  if (error.code === "CREATION_IN_PROGRESS" || error.code === "worker_failed") return true;
+  // An error with no code can come from a proxy that stopped waiting for Anam.
+  return error.status >= 500 && error.status !== 503 && !error.code;
+}
+```
+
+`outcomeIsUnknown` covers four cases. The connection dropped or timed out, a server or proxy failed without saying why, the avatar worker didn't confirm what happened (`worker_failed`), or an identical request is already running (`CREATION_IN_PROGRESS`).
+
+## Wait for the preview clip
+
+A new avatar can start sessions straight away, but its `videoUrl` is `null` while Anam makes the preview clip. If your interface shows that clip, check until it's there:
+
+```typescript
+/** Waits for the preview clip. Returns null if it isn't ready in time. */
+export async function waitForPreview(id: string, { pollMs = 10_000, polls = 30 } = {}) {
+  for (let i = 0; i < polls; i++) {
+    const { videoUrl } = await anam<Avatar>(`/v1/avatars/${id}`);
+    if (videoUrl) return videoUrl;
+    await sleep(pollMs);
+  }
+  return null;
+}
+```
+
+The clip's URL expires after an hour. Store the avatar's ID and fetch the avatar again when you need a new URL.
+
+## Handle a refused photo
+
+Anam checks every photo before it makes an avatar. A refusal is a `422` with a `code` and a message you can show to the person who uploaded it:
+
+```json
+{
+  "error": "We couldn't confidently verify that the person in the image is an adult. Please upload a photo where the subject clearly appears to be over 18.",
+  "code": "moderation_blocked"
+}
+```
+
+These are the codes to expect:
+
+- `moderation_blocked`: the photo didn't pass Anam's content check. The person has to clearly look like an adult, including in a drawing or an AI-generated image. The check also refuses photos with no face, recognisable public figures, sexual or violent images, hateful content, and anything dangerous or illegal.
+- `image_unprocessable`: Anam couldn't make an avatar from this file. It may be damaged or over 100 megapixels, or it may not have exactly one human face.
+- `outpaint_content_blocked`: Anam sometimes extends a photo to fill the frame, and the image provider's own check refused this one.
+
+There's a fourth, `framing_too_wide`, which you'll only see if you send the optional `widerPercent` field.
+
+Don't send a refused photo again without changing it. The same photo will usually get the same answer, and each check can count towards your daily limit. Ask for a different photo and show the message, because it's written for the person who uploaded it. `moderation_blocked` has no separate field for the reason, so don't build logic on the wording.
+
+If you think a photo was refused by mistake, email [support@anam.ai](mailto:support@anam.ai).
+
+## Know your limits
+
+Each photo check counts against a limit that your whole organization shares. These were the limits on 23 December 2026:
+
+- **Free:** 10 a day, 5 a minute
+- **Starter:** 100 a day, 5 a minute
+- **Explorer:** 250 a day, 10 a minute
+- **Growth:** 500 a day, 20 a minute
+- **Professional and Enterprise:** 1,000 a day, 30 a minute
+
+Days and minutes are in UTC. A check counts even when the photo is refused or the creation fails afterwards, and deleting an avatar doesn't give it back. There's no limit on how many avatars you can keep. The [API reference](https://anam.ai/docs/api-reference/avatars/create-avatar) has the current numbers, and we can raise them for your organization if you ask.
+
+When you reach a limit, the API answers `429` and says when you can carry on:
+
+```json
+{
+  "error": "Your organization has used 10 of 10 daily image moderation checks. This quota is shared across your organization and counts checks even when an image is rejected or avatar creation fails. Upgrade to Starter for 100 checks a day at https://lab.anam.ai/subscription/confirm?plan=starter, or retry after 2026-12-24 00:00:00 UTC, in 12045 seconds.",
+  "code": "moderation_rate_limited",
+  "rateLimit": {
+    "scope": "organization",
+    "window": "day",
+    "limit": 10,
+    "used": 10,
+    "remaining": 0,
+    "resetAt": "2026-12-24T00:00:00.000Z",
+    "retryAfterSeconds": 12045,
+    "upgrade": {
+      "plan": "starter",
+      "planName": "Starter",
+      "limit": 100,
+      "url": "https://lab.anam.ai/subscription/confirm?plan=starter"
+    }
+  }
+}
+```
+
+Only so many avatars can be made at once too. If you're over that, you'll get a `429` with the code `CREATION_BUSY` and a `Retry-After` of 5 seconds. For a batch of photos, create them one after another.
+
+## Decide what to retry
+
+A `429` or a `503` means no avatar was made, so the same photo is safe to send again after the wait. We only do that when the wait is a minute or less, since there's no point keeping a script open until midnight:
+
+```typescript
+/** Seconds to wait before sending the same photo again, or null to give up. */
+function retryDelay(error: AnamApiError) {
+  if (error.status !== 429 && error.status !== 503) return null;
+  const seconds = error.retryAfterSeconds ?? 30;
+  return seconds <= 60 ? seconds : null;
+}
+
+/**
+ * Creates an avatar once, even if you run it twice or lose the connection.
+ * displayName is the key, so make it unique: a name plus your own record ID.
+ */
+export async function createAvatarOnce(
+  photo: File,
+  displayName: string,
+  { pollMs = 10_000, polls = 24 } = {},
+): Promise<Avatar> {
+  const existing = await findAvatar(displayName);
+  if (existing) return existing;
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await createAvatar(photo, displayName);
+    } catch (error) {
+      if (outcomeIsUnknown(error)) {
+        console.warn("Lost track of the request. Checking whether the avatar was created.");
+        const avatar = await waitForAvatar(displayName, pollMs, polls);
+        if (avatar) return avatar;
+        throw error;
+      }
+      const seconds = error instanceof AnamApiError ? retryDelay(error) : null;
+      if (seconds === null || attempt === 4) throw error;
+      await sleep(seconds * 1000);
+    }
+  }
+}
+```
+
+It stops after four attempts. Anything else goes back to the caller:
+
+- `400`: something in the request is wrong. The message says which field.
+- `401`: the API key is missing or invalid.
+- `403`: the key can't write avatars, or your organization can't create them through the API.
+- `502` with `outpaint_provider_failed` or `outpaint_download_failed`: the image provider failed. The photo wasn't refused, so try it again later.
+
+## Use the avatar in a persona
+
+An avatar is only the face. A persona adds a voice, a language model and instructions. `src/create-persona.ts` makes one:
+
+```typescript
+import { anam } from "./anam.ts";
+
+const [avatarId] = process.argv.slice(2);
+if (!avatarId) {
+  console.error("Usage: pnpm create-persona <avatar-id>");
+  process.exit(1);
+}
+
+const persona = await anam<{ id: string }>("/v1/personas", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    name: "Sam",
+    avatarId,
+    avatarModel: "cara-4.1-express",
+    voiceId: "6bfbe25a-979d-40f3-a92b-5394170af54b", // Cara
+    llmId: "65421f1c-c7de-4bc4-ac27-d171c16ef41f", // Qwen 3.8 27b
+    systemPrompt:
+      "You are Sam, a friendly guide. Speak in one or two short sentences, with no lists or markdown.",
+    initialMessage: "Hi, I'm Sam. What would you like to know?",
+  }),
+});
+
+console.log(`Persona ID: ${persona.id}`);
+```
+
+Run it with the avatar ID you got earlier:
+
+```bash
+pnpm create-persona 11111111-1111-4111-8111-111111111111
+```
+
+The persona is now in [Anam Lab](https://lab.anam.ai), where you can talk to it. To use it in your own app, have your server request a session token with its ID:
+
+```typescript
+const personaId = "your_persona_id";
+const { sessionToken } = await anam<{ sessionToken: string }>("/v1/auth/session-token", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ personaConfig: { personaId } }),
+});
+```
+
+If you don't want to save a persona for every avatar, put the `avatarId` in `personaConfig` with a voice, an LLM and a prompt. The [basic Next.js recipe](/cookbook/basic-nextjs-app) works that way, so you can swap your avatar ID into its `src/config/persona.ts` and start a conversation.
+
+## Let your users upload photos
+
+If the photos come from your users, a few more things matter:
+
+- Run the creation in a background job and show its progress. Many hosts end a web request long before an avatar is ready.
+- Ask each person to confirm that they have permission to use the photo.
+- Require sign-in and set your own limit per user. Everyone shares your organization's daily checks, so one person could use them all.
+- Offer a way to delete the avatar. `DELETE /v1/avatars/{id}?hard=true` removes the stored photo as well. It answers `409` while a persona still uses the avatar, so move the persona to another avatar first. Without `hard=true`, the avatar disappears but Anam keeps its files.
+
+## Test without a key
+
+The tests start a local server that answers like the API, then go through an upload, a refusal, a busy response, a daily limit and a dropped connection:
+
+```bash
+pnpm test
+```
+
+They set `ANAM_API_URL` to point the code at that server. You can do the same in your own tests, so they don't use up your daily checks.
