@@ -106,6 +106,7 @@ export function CustomLLMPlayer() {
   const clientRef = useRef<AnamClient | null>(null);
   const lastProcessedUserMessageId = useRef<string | null>(null);
   const currentReply = useRef<Reply | null>(null);
+  const sessionNumber = useRef(0);
 
   const stopReply = useCallback(() => {
     currentReply.current?.controller.abort();
@@ -151,6 +152,7 @@ export function CustomLLMPlayer() {
 
   // Also stops a client whose connection failed, which would otherwise keep the microphone
   const closeClient = useCallback(() => {
+    sessionNumber.current += 1;
     stopReply();
     const client = clientRef.current;
     clientRef.current = null;
@@ -159,6 +161,8 @@ export function CustomLLMPlayer() {
 
   const startSession = useCallback(async () => {
     closeClient();
+    const thisSession = sessionNumber.current;
+    const isCurrent = () => sessionNumber.current === thisSession;
     setConnectionState("connecting");
     setError(null);
     setMessages([]);
@@ -166,14 +170,15 @@ export function CustomLLMPlayer() {
 
     try {
       const sessionToken = await fetchSessionToken();
+      if (!isCurrent()) return;
       const client = createClient(sessionToken);
       clientRef.current = client;
 
-      // Ignore events from a client we've already closed
+      // Ignore events from a session we've already closed
       const ifCurrent =
         <Args extends unknown[]>(handler: (...args: Args) => void) =>
         (...args: Args) => {
-          if (clientRef.current === client) handler(...args);
+          if (isCurrent()) handler(...args);
         };
 
       setupEventListeners(client, {
@@ -205,6 +210,7 @@ export function CustomLLMPlayer() {
 
       await client.streamToVideoElement("avatar-video");
     } catch (err) {
+      if (!isCurrent()) return;
       closeClient();
       setError(err instanceof Error ? err.message : "Failed to start session");
       setConnectionState("error");
