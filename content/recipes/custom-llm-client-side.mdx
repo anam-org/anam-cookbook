@@ -303,6 +303,7 @@ async function speakReply(
       const { done, value } = await reader.read();
       if (done) break;
 
+      reply.signal.throwIfAborted();
       const chunk = decoder.decode(value, { stream: true });
       await talkStream.streamMessageChunk(chunk, false);
     }
