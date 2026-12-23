@@ -27,7 +27,7 @@ In this example, we'll use OpenAI's GPT-6 Luna model to represent our custom LLM
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 22+
 - An Anam account ([sign up at lab.anam.ai](https://lab.anam.ai))
 - Your API key from the Anam Lab dashboard
 - An OpenAI API key (or credentials for your own custom LLM)
@@ -63,6 +63,7 @@ The key to custom LLM mode is setting `llmId` to `CUSTOMER_CLIENT_V1`. This tell
 export const personaConfig = {
   // Avatar appearance
   avatarId: "edf6fdcb-acab-44b8-b974-ded72665ee26",
+  avatarModel: "cara-4.1-express",
 
   // Voice
   voiceId: "6bfbe25a-979d-40f3-a92b-5394170af54b",
@@ -299,16 +300,28 @@ const handleMessagesUpdated = useCallback(async (messages: Message[]) => {
       const { done, value } = await reader.read();
       if (done) break;
 
+      // The user interrupted or said something new, so drop this reply
+      if (
+        !talkStream.isActive() ||
+        lastProcessedUserMessageId.current !== latestUserMessage.id
+      ) {
+        await reader.cancel();
+        return;
+      }
+
       const chunk = decoder.decode(value, { stream: true });
       await talkStream.streamMessageChunk(chunk, false);
     }
 
-    await talkStream.endMessage();
+    if (talkStream.isActive()) await talkStream.endMessage();
   } catch (err) {
     console.error("Error getting LLM response:", err);
     setError("Failed to get response from LLM");
   } finally {
-    setIsResponding(false);
+    // A newer message may already have a reply on the way
+    if (lastProcessedUserMessageId.current === latestUserMessage.id) {
+      setIsResponding(false);
+    }
   }
 }, []);
 ```

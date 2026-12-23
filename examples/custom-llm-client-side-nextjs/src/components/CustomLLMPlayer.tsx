@@ -107,12 +107,15 @@ export function CustomLLMPlayer() {
         await talkStream.streamMessageChunk(chunk, false);
       }
 
-      await talkStream.endMessage();
+      if (talkStream.isActive()) await talkStream.endMessage();
     } catch (err) {
       console.error("Error getting LLM response:", err);
       setError("Failed to get response from LLM");
     } finally {
-      setIsResponding(false);
+      // A newer message may already have a reply on the way
+      if (lastProcessedUserMessageId.current === latestUserMessage.id) {
+        setIsResponding(false);
+      }
     }
   }, []);
 
