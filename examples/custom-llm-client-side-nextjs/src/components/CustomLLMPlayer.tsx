@@ -149,7 +149,16 @@ export function CustomLLMPlayer() {
     }
   }, [stopReply]);
 
+  // Also stops a client whose connection failed, which would otherwise keep the microphone
+  const closeClient = useCallback(() => {
+    stopReply();
+    const client = clientRef.current;
+    clientRef.current = null;
+    client?.stopStreaming().catch(console.error);
+  }, [stopReply]);
+
   const startSession = useCallback(async () => {
+    closeClient();
     setConnectionState("connecting");
     setError(null);
     setMessages([]);
@@ -160,56 +169,54 @@ export function CustomLLMPlayer() {
       const client = createClient(sessionToken);
       clientRef.current = client;
 
+      // Ignore events from a client we've already closed
+      const ifCurrent =
+        <Args extends unknown[]>(handler: (...args: Args) => void) =>
+        (...args: Args) => {
+          if (clientRef.current === client) handler(...args);
+        };
+
       setupEventListeners(client, {
-        onConnected: () => setConnectionState("connected"),
-        onDisconnected: () => {
-          stopReply();
+        onConnected: ifCurrent(() => setConnectionState("connected")),
+        onDisconnected: ifCurrent(() => {
+          closeClient();
           setConnectionState("idle");
-        },
-        onError: (message) => {
-          stopReply();
+        }),
+        onError: ifCurrent((message: string) => {
+          closeClient();
           setError(message);
           setConnectionState("error");
-        },
-        onMessagesUpdated: handleMessagesUpdated,
-        onUserSpeechStarted: () => {
-          // The avatar isn't speaking yet, so there is nothing for Anam to interrupt
-          if (!currentReply.current?.correlationId) stopReply();
-        },
-        onReplyInterrupted: (correlationId) => {
+        }),
+        onMessagesUpdated: ifCurrent(handleMessagesUpdated),
+        onUserSpeechStarted: ifCurrent(() => {
+          // Anam interrupts the avatar itself, but can miss a first chunk that is still on its way
+          if (currentReply.current?.correlationId) client.interruptPersona();
+          stopReply();
+        }),
+        onReplyInterrupted: ifCurrent((correlationId: string) => {
           if (correlationId === currentReply.current?.correlationId) stopReply();
-        },
-        onReplyNotDelivered: (correlationId) => {
+        }),
+        onReplyNotDelivered: ifCurrent((correlationId: string) => {
           if (correlationId !== currentReply.current?.correlationId) return;
           stopReply();
           setError("Part of the reply wasn't delivered");
-        },
+        }),
       });
 
       await client.streamToVideoElement("avatar-video");
     } catch (err) {
+      closeClient();
       setError(err instanceof Error ? err.message : "Failed to start session");
       setConnectionState("error");
     }
-  }, [handleMessagesUpdated, stopReply]);
+  }, [closeClient, handleMessagesUpdated, stopReply]);
 
   const stopSession = useCallback(() => {
-    stopReply();
-    if (clientRef.current) {
-      clientRef.current.stopStreaming();
-      clientRef.current = null;
-    }
+    closeClient();
     setConnectionState("idle");
-  }, [stopReply]);
+  }, [closeClient]);
 
-  useEffect(() => {
-    return () => {
-      currentReply.current?.controller.abort();
-      if (clientRef.current) {
-        clientRef.current.stopStreaming();
-      }
-    };
-  }, []);
+  useEffect(() => closeClient, [closeClient]);
 
   return (
     <div className="flex flex-col gap-6 w-full max-w-4xl mx-auto">

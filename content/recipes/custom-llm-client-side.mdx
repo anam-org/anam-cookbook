@@ -76,7 +76,7 @@ export const personaConfig = {
 export const systemPrompt = `You are a friendly AI assistant. Keep your responses concise and conversational since they will be spoken aloud.`;
 ```
 
-Notice that there's no `systemPrompt` in the `personaConfig`. Since you're providing your own LLM, the system prompt stays on your server. Your prompt and any sensitive instructions never leave your infrastructure.
+Notice that there's no `systemPrompt` in the `personaConfig`. Since you're providing your own LLM, the system prompt isn't part of your Anam configuration. Your server sends it to your LLM provider with each request, and the browser never sees it.
 
 ## Session token API route
 
@@ -362,10 +362,10 @@ The `createTalkMessageStream()` method returns a stream object that lets you sen
 
 `stopReply()` aborts the request to `/api/chat`, so your LLM stops writing a reply nobody will hear. We call it when:
 
-- the user talks over the avatar. The SDK emits `TALK_STREAM_INTERRUPTED` with the talk stream's correlation ID.
-- the user speaks again before the avatar has started. There is no talk stream to interrupt yet, so we use `USER_SPEECH_STARTED`.
+- the user starts speaking (`USER_SPEECH_STARTED`), whether or not the avatar has begun its reply.
+- something else interrupts the avatar. `TALK_STREAM_INTERRUPTED` carries the talk stream's correlation ID.
 - part of the reply can't be delivered. `MESSAGE_DELIVERY_FAILED` can arrive after the last chunk, so we compare its correlation ID with the current reply before showing an error.
-- the session ends for any reason.
+- the session ends for any reason. We also stop the client, because one whose connection failed can keep the microphone open.
 
 This streaming approach reduces latency because the avatar starts speaking before the full response is ready. Once the persona finishes speaking, Anam automatically adds the complete response to the message history.
 
@@ -384,9 +384,18 @@ export function CustomLLMPlayer() {
   const lastProcessedUserMessageId = useRef<string | null>(null);
   const currentReply = useRef<Reply | null>(null);
 
-  // ... handleMessagesUpdated defined above ...
+  // ... stopReply and handleMessagesUpdated defined above ...
+
+  // Also stops a client whose connection failed, which would otherwise keep the microphone
+  const closeClient = useCallback(() => {
+    stopReply();
+    const client = clientRef.current;
+    clientRef.current = null;
+    client?.stopStreaming().catch(console.error);
+  }, [stopReply]);
 
   const startSession = useCallback(async () => {
+    closeClient();
     setConnectionState("connecting");
     setError(null);
     setMessages([]);
@@ -397,56 +406,54 @@ export function CustomLLMPlayer() {
       const client = createClient(sessionToken);
       clientRef.current = client;
 
+      // Ignore events from a client we've already closed
+      const ifCurrent =
+        <Args extends unknown[]>(handler: (...args: Args) => void) =>
+        (...args: Args) => {
+          if (clientRef.current === client) handler(...args);
+        };
+
       setupEventListeners(client, {
-        onConnected: () => setConnectionState("connected"),
-        onDisconnected: () => {
-          stopReply();
+        onConnected: ifCurrent(() => setConnectionState("connected")),
+        onDisconnected: ifCurrent(() => {
+          closeClient();
           setConnectionState("idle");
-        },
-        onError: (message) => {
-          stopReply();
+        }),
+        onError: ifCurrent((message: string) => {
+          closeClient();
           setError(message);
           setConnectionState("error");
-        },
-        onMessagesUpdated: handleMessagesUpdated,
-        onUserSpeechStarted: () => {
-          // The avatar isn't speaking yet, so there is nothing for Anam to interrupt
-          if (!currentReply.current?.correlationId) stopReply();
-        },
-        onReplyInterrupted: (correlationId) => {
+        }),
+        onMessagesUpdated: ifCurrent(handleMessagesUpdated),
+        onUserSpeechStarted: ifCurrent(() => {
+          // Anam interrupts the avatar itself, but can miss a first chunk that is still on its way
+          if (currentReply.current?.correlationId) client.interruptPersona();
+          stopReply();
+        }),
+        onReplyInterrupted: ifCurrent((correlationId: string) => {
           if (correlationId === currentReply.current?.correlationId) stopReply();
-        },
-        onReplyNotDelivered: (correlationId) => {
+        }),
+        onReplyNotDelivered: ifCurrent((correlationId: string) => {
           if (correlationId !== currentReply.current?.correlationId) return;
           stopReply();
           setError("Part of the reply wasn't delivered");
-        },
+        }),
       });
 
       await client.streamToVideoElement("avatar-video");
     } catch (err) {
+      closeClient();
       setError(err instanceof Error ? err.message : "Failed to start session");
       setConnectionState("error");
     }
-  }, [handleMessagesUpdated, stopReply]);
+  }, [closeClient, handleMessagesUpdated, stopReply]);
 
   const stopSession = useCallback(() => {
-    stopReply();
-    if (clientRef.current) {
-      clientRef.current.stopStreaming();
-      clientRef.current = null;
-    }
+    closeClient();
     setConnectionState("idle");
-  }, [stopReply]);
+  }, [closeClient]);
 
-  useEffect(() => {
-    return () => {
-      currentReply.current?.controller.abort();
-      if (clientRef.current) {
-        clientRef.current.stopStreaming();
-      }
-    };
-  }, []);
+  useEffect(() => closeClient, [closeClient]);
 ```
 
 ### Rendering
