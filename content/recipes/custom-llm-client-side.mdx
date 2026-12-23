@@ -255,15 +255,23 @@ function setupEventListeners(
     onDisconnected: () => void;
     onError: (message: string) => void;
     onMessagesUpdated: (messages: Message[]) => void;
-    onReplyNotDelivered: () => void;
+    onUserSpeechStarted: () => void;
+    onReplyInterrupted: (correlationId: string) => void;
+    onReplyNotDelivered: (correlationId: string) => void;
   }
 ) {
   client.addListener(AnamEvent.CONNECTION_ESTABLISHED, handlers.onConnected);
 
   client.addListener(AnamEvent.MESSAGE_HISTORY_UPDATED, handlers.onMessagesUpdated);
 
+  client.addListener(AnamEvent.USER_SPEECH_STARTED, handlers.onUserSpeechStarted);
+
+  client.addListener(AnamEvent.TALK_STREAM_INTERRUPTED, handlers.onReplyInterrupted);
+
   // This can arrive up to a few seconds after the last chunk was sent
-  client.addListener(AnamEvent.MESSAGE_DELIVERY_FAILED, handlers.onReplyNotDelivered);
+  client.addListener(AnamEvent.MESSAGE_DELIVERY_FAILED, ({ correlationId }) =>
+    handlers.onReplyNotDelivered(correlationId)
+  );
 
   client.addListener(AnamEvent.CONNECTION_CLOSED, (reason, details) => {
     if (reason !== ConnectionClosedCode.NORMAL) {
@@ -280,44 +288,36 @@ function setupEventListeners(
 When the message history updates, we check if there's a new user message that we haven't processed yet. If so, we send the full conversation history to our LLM and stream the response back to Anam.
 
 ```typescript
-// Stream the LLM's reply to the avatar. Aborting `reply` stops the LLM request too.
-async function speakReply(
-  client: AnamClient,
-  messages: Message[],
-  reply: AbortController
-) {
-  const responseStream = await streamLLMResponse(messages, reply.signal);
+// The LLM reply on its way to the avatar. It has a correlation ID once the avatar has some of it.
+type Reply = { controller: AbortController; correlationId?: string };
+
+async function speakReply(client: AnamClient, messages: Message[], reply: Reply) {
+  const { signal } = reply.controller;
+  const responseStream = await streamLLMResponse(messages, signal);
   const reader = responseStream.getReader();
   const decoder = new TextDecoder();
 
   // Create a talk stream to send chunks to the avatar
   const talkStream = client.createTalkMessageStream();
 
-  const onInterrupted = (correlationId: string) => {
-    if (correlationId === talkStream.getCorrelationId()) reply.abort();
-  };
-  client.addListener(AnamEvent.TALK_STREAM_INTERRUPTED, onInterrupted);
+  while (true) {
+    const { done, value } = await reader.read();
+    signal.throwIfAborted();
+    if (done) break;
 
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      reply.signal.throwIfAborted();
-      const chunk = decoder.decode(value, { stream: true });
-      await talkStream.streamMessageChunk(chunk, false);
-    }
-
-    if (!talkStream.isActive()) {
-      throw new Error(`Reply not delivered: ${talkStream.getState()}`);
-    }
-    await talkStream.endMessage();
-  } finally {
-    // Has no effect once the response has been read to the end
-    reader.cancel().catch(() => {});
-    client.removeListener(AnamEvent.TALK_STREAM_INTERRUPTED, onInterrupted);
+    reply.correlationId = talkStream.getCorrelationId();
+    await talkStream.streamMessageChunk(decoder.decode(value, { stream: true }), false);
   }
+
+  if (!reply.correlationId) throw new Error("The LLM returned no text");
+  await talkStream.endMessage();
 }
+
+const stopReply = useCallback(() => {
+  currentReply.current?.controller.abort();
+  currentReply.current = null;
+  setIsResponding(false);
+}, []);
 
 const handleMessagesUpdated = useCallback(async (messages: Message[]) => {
   setMessages([...messages]);
@@ -334,8 +334,8 @@ const handleMessagesUpdated = useCallback(async (messages: Message[]) => {
   if (!client) return;
 
   // Drop a reply to an earlier message if it's still on its way
-  currentReply.current?.abort();
-  const reply = new AbortController();
+  stopReply();
+  const reply: Reply = { controller: new AbortController() };
   currentReply.current = reply;
 
   setError(null);
@@ -344,24 +344,28 @@ const handleMessagesUpdated = useCallback(async (messages: Message[]) => {
   try {
     await speakReply(client, messages, reply);
   } catch (err) {
-    // The user interrupted or said something new
-    if (reply.signal.aborted) return;
+    // Stopped on purpose, or already reported
+    if (reply.controller.signal.aborted) return;
     console.error("Error speaking the LLM response:", err);
+    stopReply();
     setError("Failed to respond");
   } finally {
     // A newer message may already have a reply on the way
-    if (currentReply.current === reply) {
-      setIsResponding(false);
-    }
+    if (currentReply.current === reply) setIsResponding(false);
   }
-}, []);
+}, [stopReply]);
 ```
 
 We track `lastProcessedUserMessageId` to avoid processing the same message twice. The `MESSAGE_HISTORY_UPDATED` event fires for both user and persona messages, so we need to filter to only respond to new user messages.
 
 The `createTalkMessageStream()` method returns a stream object that lets you send text in chunks. As each chunk arrives from your LLM, you call `streamMessageChunk(chunk, false)`. The `false` indicates this isn't the final chunk. When you're done, call `endMessage()` to signal completion.
 
-If the user talks over the avatar, the SDK emits `TALK_STREAM_INTERRUPTED` with the stream's correlation ID. We abort the request to `/api/chat` at that point, so a reply nobody will hear stops straight away. A new user message or the end of the session aborts it too. If a chunk can't be delivered, the talk stream stops being active and we show an error. The SDK can also find this out after the last chunk, so we listen for `MESSAGE_DELIVERY_FAILED` too.
+`stopReply()` aborts the request to `/api/chat`, so your LLM stops writing a reply nobody will hear. We call it when:
+
+- the user talks over the avatar. The SDK emits `TALK_STREAM_INTERRUPTED` with the talk stream's correlation ID.
+- the user speaks again before the avatar has started. There is no talk stream to interrupt yet, so we use `USER_SPEECH_STARTED`.
+- part of the reply can't be delivered. `MESSAGE_DELIVERY_FAILED` can arrive after the last chunk, so we compare its correlation ID with the current reply before showing an error.
+- the session ends for any reason.
 
 This streaming approach reduces latency because the avatar starts speaking before the full response is ready. Once the persona finishes speaking, Anam automatically adds the complete response to the message history.
 
@@ -378,13 +382,15 @@ export function CustomLLMPlayer() {
   const [isResponding, setIsResponding] = useState(false);
   const clientRef = useRef<AnamClient | null>(null);
   const lastProcessedUserMessageId = useRef<string | null>(null);
-  const currentReply = useRef<AbortController | null>(null);
+  const currentReply = useRef<Reply | null>(null);
 
   // ... handleMessagesUpdated defined above ...
 
   const startSession = useCallback(async () => {
     setConnectionState("connecting");
     setError(null);
+    setMessages([]);
+    lastProcessedUserMessageId.current = null;
 
     try {
       const sessionToken = await fetchSessionToken();
@@ -393,13 +399,28 @@ export function CustomLLMPlayer() {
 
       setupEventListeners(client, {
         onConnected: () => setConnectionState("connected"),
-        onDisconnected: () => setConnectionState("idle"),
+        onDisconnected: () => {
+          stopReply();
+          setConnectionState("idle");
+        },
         onError: (message) => {
+          stopReply();
           setError(message);
           setConnectionState("error");
         },
         onMessagesUpdated: handleMessagesUpdated,
-        onReplyNotDelivered: () => setError("Part of the reply wasn't delivered"),
+        onUserSpeechStarted: () => {
+          // The avatar isn't speaking yet, so there is nothing for Anam to interrupt
+          if (!currentReply.current?.correlationId) stopReply();
+        },
+        onReplyInterrupted: (correlationId) => {
+          if (correlationId === currentReply.current?.correlationId) stopReply();
+        },
+        onReplyNotDelivered: (correlationId) => {
+          if (correlationId !== currentReply.current?.correlationId) return;
+          stopReply();
+          setError("Part of the reply wasn't delivered");
+        },
       });
 
       await client.streamToVideoElement("avatar-video");
@@ -407,23 +428,20 @@ export function CustomLLMPlayer() {
       setError(err instanceof Error ? err.message : "Failed to start session");
       setConnectionState("error");
     }
-  }, [handleMessagesUpdated]);
+  }, [handleMessagesUpdated, stopReply]);
 
   const stopSession = useCallback(() => {
-    currentReply.current?.abort();
+    stopReply();
     if (clientRef.current) {
       clientRef.current.stopStreaming();
       clientRef.current = null;
     }
     setConnectionState("idle");
-    setMessages([]);
-    lastProcessedUserMessageId.current = null;
-    setIsResponding(false);
-  }, []);
+  }, [stopReply]);
 
   useEffect(() => {
     return () => {
-      currentReply.current?.abort();
+      currentReply.current?.controller.abort();
       if (clientRef.current) {
         clientRef.current.stopStreaming();
       }
