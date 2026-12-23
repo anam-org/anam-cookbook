@@ -18,12 +18,15 @@ export async function POST(request: NextRequest) {
     content: m.content,
   }));
 
-  const stream = await openai.chat.completions.create({
-    model: "gpt-6-luna",
-    reasoning_effort: "none", // Start speaking sooner
-    messages: [{ role: "system", content: systemPrompt }, ...openaiMessages],
-    stream: true,
-  });
+  const stream = await openai.chat.completions.create(
+    {
+      model: "gpt-6-luna",
+      reasoning_effort: "none", // Start speaking sooner
+      messages: [{ role: "system", content: systemPrompt }, ...openaiMessages],
+      stream: true,
+    },
+    { signal: request.signal } // Stop generating if the browser drops the reply
+  );
 
   const encoder = new TextEncoder();
   const readable = new ReadableStream({
