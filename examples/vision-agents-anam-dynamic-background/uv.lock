@@ -2603,7 +2603,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "python-dotenv" },
-    { name = "vision-agents", extras = ["anam", "deepgram", "elevenlabs", "gemini", "getstream", "openai"] },
+    { name = "vision-agents", extras = ["anam", "deepgram", "elevenlabs", "gemini", "getstream", "openai"], specifier = "==0.5.4" },
 ]
 
 [[package]]

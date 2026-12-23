@@ -19,7 +19,8 @@ export async function POST(request: NextRequest) {
   }));
 
   const stream = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
+    model: "gpt-6-luna",
+    reasoning_effort: "none", // Start speaking sooner
     messages: [{ role: "system", content: systemPrompt }, ...openaiMessages],
     stream: true,
   });

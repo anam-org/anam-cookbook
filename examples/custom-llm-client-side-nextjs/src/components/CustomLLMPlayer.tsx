@@ -94,6 +94,15 @@ export function CustomLLMPlayer() {
         const { done, value } = await reader.read();
         if (done) break;
 
+        // The user interrupted or said something new, so drop this reply
+        if (
+          !talkStream.isActive() ||
+          lastProcessedUserMessageId.current !== latestUserMessage.id
+        ) {
+          await reader.cancel();
+          return;
+        }
+
         const chunk = decoder.decode(value, { stream: true });
         await talkStream.streamMessageChunk(chunk, false);
       }

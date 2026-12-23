@@ -23,7 +23,7 @@ This approach is useful when you need:
 - Tool calling with your own infrastructure
 - Response filtering or guardrails
 
-In this example, we'll use OpenAI's GPT-4o-mini model to represent our custom LLM. However, in your own implementation, you can use your own LLM or any other provider you prefer.
+In this example, we'll use OpenAI's GPT-6 Luna model to represent our custom LLM. However, in your own implementation, you can use your own LLM or any other provider you prefer.
 
 ## Prerequisites
 
@@ -156,7 +156,8 @@ export async function POST(request: NextRequest) {
   }));
 
   const stream = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
+    model: "gpt-6-luna",
+    reasoning_effort: "none", // Start speaking sooner
     messages: [{ role: "system", content: systemPrompt }, ...openaiMessages],
     stream: true,
   });

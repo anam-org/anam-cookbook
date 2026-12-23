@@ -10,6 +10,8 @@ This example demonstrates a client-side integration for using your own language 
 
 ## Setup
 
+You need Node.js 22 or later.
+
 1. Install dependencies:
 
 ```bash
@@ -30,6 +32,8 @@ pnpm dev
 ```
 
 4. Open [http://localhost:3000](http://localhost:3000)
+
+This is a local demo. The session-token endpoint has no authentication or usage limits. Do not expose it publicly until you add both; anyone who can reach it can create sessions charged to your Anam account. `/api/chat` is open too, and forwards any messages to OpenAI on your key.
 
 ## Key files
 
