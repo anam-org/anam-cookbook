@@ -255,11 +255,15 @@ function setupEventListeners(
     onDisconnected: () => void;
     onError: (message: string) => void;
     onMessagesUpdated: (messages: Message[]) => void;
+    onReplyNotDelivered: () => void;
   }
 ) {
   client.addListener(AnamEvent.CONNECTION_ESTABLISHED, handlers.onConnected);
 
   client.addListener(AnamEvent.MESSAGE_HISTORY_UPDATED, handlers.onMessagesUpdated);
+
+  // This can arrive up to a few seconds after the last chunk was sent
+  client.addListener(AnamEvent.MESSAGE_DELIVERY_FAILED, handlers.onReplyNotDelivered);
 
   client.addListener(AnamEvent.CONNECTION_CLOSED, (reason, details) => {
     if (reason !== ConnectionClosedCode.NORMAL) {
@@ -356,7 +360,7 @@ We track `lastProcessedUserMessageId` to avoid processing the same message twice
 
 The `createTalkMessageStream()` method returns a stream object that lets you send text in chunks. As each chunk arrives from your LLM, you call `streamMessageChunk(chunk, false)`. The `false` indicates this isn't the final chunk. When you're done, call `endMessage()` to signal completion.
 
-If the user talks over the avatar, the SDK emits `TALK_STREAM_INTERRUPTED` with the stream's correlation ID. We abort the request to `/api/chat` at that point, so a reply nobody will hear stops straight away. A new user message or the end of the session aborts it too. If a chunk can't be delivered, the talk stream stops being active and we show an error.
+If the user talks over the avatar, the SDK emits `TALK_STREAM_INTERRUPTED` with the stream's correlation ID. We abort the request to `/api/chat` at that point, so a reply nobody will hear stops straight away. A new user message or the end of the session aborts it too. If a chunk can't be delivered, the talk stream stops being active and we show an error. The SDK can also find this out after the last chunk, so we listen for `MESSAGE_DELIVERY_FAILED` too.
 
 This streaming approach reduces latency because the avatar starts speaking before the full response is ready. Once the persona finishes speaking, Anam automatically adds the complete response to the message history.
 
@@ -394,6 +398,7 @@ export function CustomLLMPlayer() {
           setConnectionState("error");
         },
         onMessagesUpdated: handleMessagesUpdated,
+        onReplyNotDelivered: () => setError("Part of the reply wasn't delivered"),
       });
 
       await client.streamToVideoElement("avatar-video");

@@ -45,11 +45,15 @@ function setupEventListeners(
     onDisconnected: () => void;
     onError: (message: string) => void;
     onMessagesUpdated: (messages: Message[]) => void;
+    onReplyNotDelivered: () => void;
   }
 ) {
   client.addListener(AnamEvent.CONNECTION_ESTABLISHED, handlers.onConnected);
 
   client.addListener(AnamEvent.MESSAGE_HISTORY_UPDATED, handlers.onMessagesUpdated);
+
+  // This can arrive up to a few seconds after the last chunk was sent
+  client.addListener(AnamEvent.MESSAGE_DELIVERY_FAILED, handlers.onReplyNotDelivered);
 
   client.addListener(AnamEvent.CONNECTION_CLOSED, (reason, details) => {
     if (reason !== ConnectionClosedCode.NORMAL) {
@@ -162,6 +166,7 @@ export function CustomLLMPlayer() {
           setConnectionState("error");
         },
         onMessagesUpdated: handleMessagesUpdated,
+        onReplyNotDelivered: () => setError("Part of the reply wasn't delivered"),
       });
 
       await client.streamToVideoElement("avatar-video");
