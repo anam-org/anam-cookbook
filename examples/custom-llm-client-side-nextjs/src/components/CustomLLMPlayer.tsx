@@ -194,9 +194,10 @@ export function CustomLLMPlayer() {
         }),
         onMessagesUpdated: ifCurrent(handleMessagesUpdated),
         onUserSpeechStarted: ifCurrent(() => {
-          // Anam interrupts the avatar itself, but can miss a first chunk that is still on its way
-          if (currentReply.current?.correlationId) client.interruptPersona();
+          const hadStarted = Boolean(currentReply.current?.correlationId);
           stopReply();
+          // Anam interrupts the avatar itself, but can miss a first chunk that is still on its way
+          if (hadStarted) client.interruptPersona();
         }),
         onReplyInterrupted: ifCurrent((correlationId: string) => {
           if (correlationId === currentReply.current?.correlationId) stopReply();
