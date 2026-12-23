@@ -290,7 +290,7 @@ export function CustomLLMPlayer() {
               </div>
             ))
           )}
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         </div>
       )}
     </div>
