@@ -56,7 +56,12 @@ async def start_session(context: JobContext):
     stt = DeepgramSTT(
         model="nova-3", language="multi", api_key=os.getenv("DEEPGRAM_API_KEY")
     )
-    llm = OpenAILLM(model="gpt-4o-mini", api_key=os.getenv("OPENAI_API_KEY"))
+    llm = OpenAILLM(
+        model="gpt-6-luna",
+        temperature=1,  # The plugin always sends a temperature. 1 is OpenAI's default
+        extra_body={"reasoning_effort": "none"},  # Replies sooner, and Luna needs it to call tools
+        api_key=os.getenv("OPENAI_API_KEY"),
+    )
     tts = ElevenLabsTTS(
         api_key=os.getenv("ELEVENLABS_API_KEY"), enable_streaming=True, speed=1.2
     )

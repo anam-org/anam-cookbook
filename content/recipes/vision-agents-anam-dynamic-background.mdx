@@ -47,7 +47,7 @@ agent = Agent(
     agent_user=User(name="Assistant", id="agent"),
     instructions="You're a friendly voice assistant.",
     processors=[AnamAvatarPublisher()],
-    llm=gemini.LLM("gemini-3.1-flash-lite-preview"),
+    llm=gemini.LLM("gemini-3.5-flash-lite"),
     tts=deepgram.TTS(),
     stt=deepgram.STT(eager_turn_detection=True),
 )

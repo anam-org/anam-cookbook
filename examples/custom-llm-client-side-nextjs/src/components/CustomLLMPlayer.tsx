@@ -20,11 +20,15 @@ async function fetchSessionToken(): Promise<string> {
   return sessionToken;
 }
 
-async function streamLLMResponse(messages: Message[]): Promise<ReadableStream<Uint8Array>> {
+async function streamLLMResponse(
+  messages: Message[],
+  signal: AbortSignal
+): Promise<ReadableStream<Uint8Array>> {
   const response = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ messages }),
+    signal,
   });
 
   if (!response.ok || !response.body) {
@@ -41,11 +45,23 @@ function setupEventListeners(
     onDisconnected: () => void;
     onError: (message: string) => void;
     onMessagesUpdated: (messages: Message[]) => void;
+    onUserSpeechStarted: () => void;
+    onReplyInterrupted: (correlationId: string) => void;
+    onReplyNotDelivered: (correlationId: string) => void;
   }
 ) {
   client.addListener(AnamEvent.CONNECTION_ESTABLISHED, handlers.onConnected);
 
   client.addListener(AnamEvent.MESSAGE_HISTORY_UPDATED, handlers.onMessagesUpdated);
+
+  client.addListener(AnamEvent.USER_SPEECH_STARTED, handlers.onUserSpeechStarted);
+
+  client.addListener(AnamEvent.TALK_STREAM_INTERRUPTED, handlers.onReplyInterrupted);
+
+  // This can arrive up to a few seconds after the last chunk was sent
+  client.addListener(AnamEvent.MESSAGE_DELIVERY_FAILED, ({ correlationId }) =>
+    handlers.onReplyNotDelivered(correlationId)
+  );
 
   client.addListener(AnamEvent.CONNECTION_CLOSED, (reason, details) => {
     if (reason !== ConnectionClosedCode.NORMAL) {
@@ -56,6 +72,31 @@ function setupEventListeners(
   });
 }
 
+// The LLM reply on its way to the avatar. It has a correlation ID once the avatar has some of it.
+type Reply = { controller: AbortController; correlationId?: string };
+
+async function speakReply(client: AnamClient, messages: Message[], reply: Reply) {
+  const { signal } = reply.controller;
+  const responseStream = await streamLLMResponse(messages, signal);
+  const reader = responseStream.getReader();
+  const decoder = new TextDecoder();
+
+  // Create a talk stream to send chunks to the avatar
+  const talkStream = client.createTalkMessageStream();
+
+  while (true) {
+    const { done, value } = await reader.read();
+    signal.throwIfAborted();
+    if (done) break;
+
+    reply.correlationId = talkStream.getCorrelationId();
+    await talkStream.streamMessageChunk(decoder.decode(value, { stream: true }), false);
+  }
+
+  if (!reply.correlationId) throw new Error("The LLM returned no text");
+  await talkStream.endMessage();
+}
+
 export function CustomLLMPlayer() {
   const [connectionState, setConnectionState] =
     useState<ConnectionState>("idle");
@@ -64,6 +105,14 @@ export function CustomLLMPlayer() {
   const [isResponding, setIsResponding] = useState(false);
   const clientRef = useRef<AnamClient | null>(null);
   const lastProcessedUserMessageId = useRef<string | null>(null);
+  const currentReply = useRef<Reply | null>(null);
+  const sessionNumber = useRef(0);
+
+  const stopReply = useCallback(() => {
+    currentReply.current?.controller.abort();
+    currentReply.current = null;
+    setIsResponding(false);
+  }, []);
 
   const handleMessagesUpdated = useCallback(async (messages: Message[]) => {
     setMessages([...messages]);
@@ -79,77 +128,102 @@ export function CustomLLMPlayer() {
     const client = clientRef.current;
     if (!client) return;
 
+    // Drop a reply to an earlier message if it's still on its way
+    stopReply();
+    const reply: Reply = { controller: new AbortController() };
+    currentReply.current = reply;
+
+    setError(null);
     setIsResponding(true);
 
     try {
-      // Stream response from our LLM
-      const responseStream = await streamLLMResponse(messages);
-      const reader = responseStream.getReader();
-      const decoder = new TextDecoder();
-
-      // Create a talk stream to send chunks to the avatar
-      const talkStream = client.createTalkMessageStream();
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const chunk = decoder.decode(value, { stream: true });
-        await talkStream.streamMessageChunk(chunk, false);
-      }
-
-      await talkStream.endMessage();
+      await speakReply(client, messages, reply);
     } catch (err) {
-      console.error("Error getting LLM response:", err);
-      setError("Failed to get response from LLM");
+      // Stopped on purpose, or already reported
+      if (reply.controller.signal.aborted) return;
+      console.error("Error speaking the LLM response:", err);
+      stopReply();
+      setError("Failed to respond");
     } finally {
-      setIsResponding(false);
+      // A newer message may already have a reply on the way
+      if (currentReply.current === reply) setIsResponding(false);
     }
-  }, []);
+  }, [stopReply]);
+
+  // Also stops a client whose connection failed, which would otherwise keep the microphone
+  const closeClient = useCallback(() => {
+    sessionNumber.current += 1;
+    stopReply();
+    const client = clientRef.current;
+    clientRef.current = null;
+    client?.stopStreaming().catch(console.error);
+  }, [stopReply]);
 
   const startSession = useCallback(async () => {
+    closeClient();
+    const thisSession = sessionNumber.current;
+    const isCurrent = () => sessionNumber.current === thisSession;
     setConnectionState("connecting");
     setError(null);
+    setMessages([]);
+    lastProcessedUserMessageId.current = null;
 
     try {
       const sessionToken = await fetchSessionToken();
+      if (!isCurrent()) return;
       const client = createClient(sessionToken);
       clientRef.current = client;
 
+      // Ignore events from a session we've already closed
+      const ifCurrent =
+        <Args extends unknown[]>(handler: (...args: Args) => void) =>
+        (...args: Args) => {
+          if (isCurrent()) handler(...args);
+        };
+
       setupEventListeners(client, {
-        onConnected: () => setConnectionState("connected"),
-        onDisconnected: () => setConnectionState("idle"),
-        onError: (message) => {
+        onConnected: ifCurrent(() => setConnectionState("connected")),
+        onDisconnected: ifCurrent(() => {
+          closeClient();
+          setConnectionState("idle");
+        }),
+        onError: ifCurrent((message: string) => {
+          closeClient();
           setError(message);
           setConnectionState("error");
-        },
-        onMessagesUpdated: handleMessagesUpdated,
+        }),
+        onMessagesUpdated: ifCurrent(handleMessagesUpdated),
+        onUserSpeechStarted: ifCurrent(() => {
+          const hadStarted = Boolean(currentReply.current?.correlationId);
+          stopReply();
+          // Anam interrupts the avatar itself, but can miss a first chunk that is still on its way
+          if (hadStarted) client.interruptPersona();
+        }),
+        onReplyInterrupted: ifCurrent((correlationId: string) => {
+          if (correlationId === currentReply.current?.correlationId) stopReply();
+        }),
+        onReplyNotDelivered: ifCurrent((correlationId: string) => {
+          if (correlationId !== currentReply.current?.correlationId) return;
+          stopReply();
+          setError("Part of the reply wasn't delivered");
+        }),
       });
 
       await client.streamToVideoElement("avatar-video");
     } catch (err) {
+      if (!isCurrent()) return;
+      closeClient();
       setError(err instanceof Error ? err.message : "Failed to start session");
       setConnectionState("error");
     }
-  }, [handleMessagesUpdated]);
+  }, [closeClient, handleMessagesUpdated, stopReply]);
 
   const stopSession = useCallback(() => {
-    if (clientRef.current) {
-      clientRef.current.stopStreaming();
-      clientRef.current = null;
-    }
+    closeClient();
     setConnectionState("idle");
-    setMessages([]);
-    lastProcessedUserMessageId.current = null;
-  }, []);
+  }, [closeClient]);
 
-  useEffect(() => {
-    return () => {
-      if (clientRef.current) {
-        clientRef.current.stopStreaming();
-      }
-    };
-  }, []);
+  useEffect(() => closeClient, [closeClient]);
 
   return (
     <div className="flex flex-col gap-6 w-full max-w-4xl mx-auto">
@@ -230,6 +304,7 @@ export function CustomLLMPlayer() {
               </div>
             ))
           )}
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         </div>
       )}
     </div>

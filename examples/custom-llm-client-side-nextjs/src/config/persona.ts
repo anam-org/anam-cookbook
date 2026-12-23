@@ -9,6 +9,7 @@
 export const personaConfig = {
   // Avatar appearance - the visual character
   avatarId: "edf6fdcb-acab-44b8-b974-ded72665ee26", // Mia
+  avatarModel: "cara-4.1-express",
 
   // Voice - how the avatar sounds
   voiceId: "6bfbe25a-979d-40f3-a92b-5394170af54b", // Cara

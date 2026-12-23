@@ -10,7 +10,7 @@ authors: [sr-anam]
 
 This recipe wires that up: a Pipecat agent (Deepgram STT, OpenAI LLM, Cartesia TTS, Anam avatar via `AnamTransport`) that reads Cartesia's word timestamps and fires each cue on the word it belongs to.
 
-The complete code is at [examples/pipecat-director-notes](https://github.com/anam-org/anam-cookbook/tree/main/examples/pipecat-director-notes).
+This page explains an older approach, and its example has been removed. For a working bot, follow the [current recipe](https://anam.ai/docs/cookbook/pipecat-director-notes), which uses Pipecat delivery tags.
 
 ## The timing problem
 
@@ -100,20 +100,9 @@ tts = DirectorCueCartesiaTTSService(
 
 Drop `tts` into the pipeline in its usual spot (`... llm, tts, transport.output(), ...`). Set a baseline delivery for the whole session with `PersonaConfig(director_notes=DirectorNotes(preset_style="warm", expressivity=0.7))`; the per-word cues shift it for the moments you mark.
 
-## Running it
-
-```bash
-cd examples/pipecat-director-notes
-uv sync
-cp .env.example .env   # add your keys and DAILY_ROOM_URL
-uv run python bot.py
-```
-
-Open your `DAILY_ROOM_URL` in a browser to join. On connect the avatar opens with a short LLM greeting — primed to use a cue so you can see one fire — and adds more as the conversation goes (it's told the tag vocabulary in the system prompt).
-
 ## Caveats
 
-- **Cara-4 only.** Director notes need a Cara-4 avatar; stock avatars default to Cara-3.
+- **Cara 4 only.** Director notes need a Cara 4 avatar.
 - **Cartesia sees the tags too.** The markers go to Cartesia unchanged. An emotion tag it doesn't recognise (`[warm]`, `[concerned]`, …) is absorbed into the word as a timing marker with negligible audio effect; a non-verbal it *does* know — notably `[laughter]` — it will also render in the voice. Usually a plus (voice and face align), but test your tag set, and expect the markers to show up in the assistant transcript.
 - **A spaced tag takes its own slot.** `[tag] word` comes back as its own token — its start is the cue's `at_seconds`, a beat ahead of the word, with a short slot in the audio. Glue it (`[tag]word`) and Cartesia folds it into the word with no gap instead; the code reads both.
 - **One turn, one context.** `at_seconds` is relative to the turn's Cartesia context, which spans the whole turn (`reuse_context_id_within_turn`). The echoed start times are already in that frame — nothing to reset.

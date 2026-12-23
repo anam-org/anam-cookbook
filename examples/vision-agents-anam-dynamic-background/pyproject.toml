@@ -5,7 +5,8 @@ description = "Vision Agents + Anam dynamic background switching demo"
 requires-python = ">=3.10"
 dependencies = [
     "python-dotenv",
-    "vision-agents[anam,deepgram,elevenlabs,gemini,getstream,openai]",
+    "vision-agents[anam,deepgram,elevenlabs,gemini,getstream,openai]==0.5.4",
+    "vision-agents-plugins-anam==0.5.4",
 ]
 
 [tool.uv]

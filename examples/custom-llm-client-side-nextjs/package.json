@@ -2,6 +2,9 @@
   "name": "custom-llm-client-side-nextjs",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -9,9 +12,9 @@
     "lint": "next lint"
   },
   "dependencies": {
-    "@anam-ai/js-sdk": "^4.8.0",
+    "@anam-ai/js-sdk": "^4.31.0",
     "next": "^15.5.29",
-    "openai": "^4.77.0",
+    "openai": "^7.80.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

@@ -8,7 +8,7 @@ export default function Home() {
           Custom LLM with Anam (client-side)
         </h1>
         <p className="text-gray-600">
-          This demo uses a custom language model (GPT-4o-mini via API route)
+          This demo uses a custom language model (GPT-6 Luna via API route)
           while Anam handles speech-to-text, text-to-speech, and avatar rendering.
         </p>
         <CustomLLMPlayer />

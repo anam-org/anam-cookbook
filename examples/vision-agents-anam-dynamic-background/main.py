@@ -92,7 +92,7 @@ def _infer_scene_from_request(text: str) -> str | None:
 
 def setup_llm(
     avatar: SceneAwareAnamAvatarPublisher,
-    model: str = "gemini-3.1-flash-lite-preview",
+    model: str = "gemini-3.5-flash-lite",
 ) -> gemini.LLM:
     llm = gemini.LLM(model)
 
@@ -128,7 +128,7 @@ async def create_agent(**kwargs) -> Agent:
 
     llm = setup_llm(
         avatar=avatar,
-        model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite-preview"),
+        model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
     )
 
     return Agent(
