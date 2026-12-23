@@ -153,6 +153,7 @@ export function CustomLLMPlayer() {
     setConnectionState("idle");
     setMessages([]);
     lastProcessedUserMessageId.current = null;
+    setIsResponding(false);
   }, []);
 
   useEffect(() => {
