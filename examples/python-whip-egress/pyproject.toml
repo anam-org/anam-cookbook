@@ -1,0 +1,13 @@
+[project]
+name = "python-whip-egress"
+version = "0.1.0"
+description = "Send an Anam avatar's audio and video to a WHIP endpoint"
+requires-python = ">=3.11"
+dependencies = [
+    "anam>=0.17.0,<0.18",
+    "livekit-api>=2.1.0,<3",
+    "python-dotenv>=1.2.1",
+]
+
+[tool.uv]
+package = false

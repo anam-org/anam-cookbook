@@ -1,0 +1,292 @@
+---
+title: Send your avatar to any WHIP endpoint
+description: "Publish an Anam avatar's audio and video straight to a media server or streaming platform over WHIP, using a LiveKit room as the worked example."
+tags: [livekit, python, avatar, whip]
+difficulty: intermediate
+sdk: python
+date: 2026-12-23
+authors: [smidge]
+authorNames: { smidge: Harry Smaje }
+---
+
+# Send your avatar to any WHIP endpoint
+
+Normally an Anam avatar's video goes to whoever starts the session. If you want lots of people to watch, or you already run video rooms, you'd have to receive it and publish it again yourself.
+
+With WHIP, Anam can publish it for you. WHIP is a standard way to send live video to a server, and LiveKit, Cloudflare and others accept it. You give Anam a URL and, if the server needs one, a token.
+
+We'll write a Python script that sends an avatar to a LiveKit room, then watch it from a browser. Only two settings belong to LiveKit, so you can point the same script at another provider.
+
+The complete code is at [examples/python-whip-egress](https://github.com/anam-org/anam-cookbook/tree/main/examples/python-whip-egress).
+
+<Info>
+WHIP egress is experimental in the Python SDK, so the details may change. This recipe uses version 0.17.
+</Info>
+
+## How it fits together
+
+A session that uses WHIP has two connections:
+
+1. Anam publishes the avatar's audio and video to your WHIP endpoint. Your viewers watch from there.
+2. Your script stays connected to Anam. It sends what the user says and gets events back, but it never receives the avatar's audio or video.
+
+Your script has to keep running while the avatar is live, because the session ends when it disconnects.
+
+## Should you use WHIP or a LiveKit agent?
+
+LiveKit appears twice in our recipes, so it's worth choosing before you start.
+
+Use our [LiveKit Agents integration](/cookbook/getting-started-with-livekit) if people in the room should talk to the avatar. The agent joins the room, listens to them and brings the avatar with it.
+
+Use WHIP if Anam runs the conversation and the room is where people watch. The avatar can't hear the room, so your script has to pass on anything it should respond to. WHIP is also the one to choose if you might move away from LiveKit, or you don't use it at all.
+
+You can't combine them. A LiveKit Agents or Pipecat session already publishes the avatar itself.
+
+## Prerequisites
+
+- Python 3.11 or later and [uv](https://docs.astral.sh/uv/)
+- An API key from [Anam Lab](https://lab.anam.ai)
+- A [LiveKit Cloud](https://cloud.livekit.io) project. If you host LiveKit yourself, you'll need its separate ingress service on a public `https` address.
+
+## Set up the project
+
+```bash
+git clone https://github.com/anam-org/anam-cookbook.git
+cd anam-cookbook/examples/python-whip-egress
+uv sync
+cp .env.example .env
+```
+
+Add your Anam key to `.env`. Then add the project URL, API key and API secret from your LiveKit project's settings:
+
+```bash
+ANAM_API_KEY=your_anam_api_key
+
+LIVEKIT_URL=wss://your-project.livekit.cloud
+LIVEKIT_API_KEY=your_livekit_api_key
+LIVEKIT_API_SECRET=your_livekit_api_secret
+```
+
+## Create the WHIP endpoint
+
+LiveKit calls an endpoint like this an ingress. Whatever arrives at it appears in a room as a participant. `livekit_ingress.py` creates one, or finds the one it made last time:
+
+```python
+ingress = await livekit.ingress.create_ingress(
+    api.CreateIngressRequest(
+        input_type=api.IngressInput.WHIP_INPUT,
+        name=NAME,
+        room_name=ROOM,
+        participant_identity="anam-avatar",
+        participant_name="Robin",
+        # Pass Anam's video straight through instead of encoding it again.
+        enable_transcoding=False,
+    )
+)
+```
+
+`enable_transcoding=False` passes Anam's video through as it is. Encoding it a second time would add delay and lose some quality. The cost is that every viewer gets the same resolution, so turn it on if many of them have slow connections.
+
+Run it:
+
+```bash
+uv run livekit_ingress.py
+```
+
+It prints two lines. Copy both into `.env`:
+
+```bash
+WHIP_URL=https://your-project.whip.livekit.cloud/w
+WHIP_TOKEN=your_stream_key
+```
+
+LiveKit calls the second one a stream key. Anyone who has it can publish to your room, so keep it on your server and out of screenshots.
+
+## Watch the room
+
+Before we start the avatar, let's have somewhere to see it. `watch.py` serves a small page from your own machine, with a LiveKit token that can only watch:
+
+```python
+def viewer_token() -> str:
+    """A token that can watch this room for an hour and can't publish to it."""
+    grants = api.VideoGrants(room_join=True, room=ROOM, can_publish=False, can_publish_data=False)
+    return (
+        api.AccessToken()  # Reads LIVEKIT_API_KEY and LIVEKIT_API_SECRET.
+        .with_identity(f"viewer-{uuid.uuid4()}")
+        .with_ttl(datetime.timedelta(hours=1))
+        .with_grants(grants)
+        .to_jwt()
+    )
+```
+
+Start it and leave it running:
+
+```bash
+uv run watch.py
+```
+
+Open [localhost:8000](http://localhost:8000) and click **Watch**. It'll wait for the avatar to arrive.
+
+## Describe the persona
+
+Now for `main.py`. We need these imports:
+
+```python
+import asyncio
+import os
+import threading
+
+from anam import (
+    AnamClient,
+    AnamError,
+    AnamEvent,
+    EgressOptions,
+    EgressWhipOptions,
+    PersonaConfig,
+    SessionOptions,
+)
+from dotenv import load_dotenv
+```
+
+This is a normal persona, with a voice and a language model that Anam runs for you:
+
+```python
+PERSONA = PersonaConfig(
+    name="Robin",
+    avatar_id="edf6fdcb-acab-44b8-b974-ded72665ee26",  # Mia
+    avatar_model="cara-4.1-express",  # WHIP needs a Cara 4 model.
+    voice_id="6bfbe25a-979d-40f3-a92b-5394170af54b",  # Cara
+    llm_id="65421f1c-c7de-4bc4-ac27-d171c16ef41f",  # Qwen 3.8 27b
+    system_prompt=(
+        "You are Robin, an AI presenter on a live video stream. "
+        "Answer in one or two short, spoken sentences, with no lists or markdown."
+    ),
+    max_session_length_seconds=10 * 60,
+)
+```
+
+WHIP needs a Cara 4 avatar model, so Cara 3 won't work here.
+
+## Listen for events
+
+Next we create the client and listen for three events. We do this before connecting, so we don't miss any:
+
+```python
+client = AnamClient(api_key=os.environ["ANAM_API_KEY"], persona_config=PERSONA)
+ready = asyncio.Event()
+
+@client.on(AnamEvent.SESSION_READY)
+async def on_ready() -> None:
+    ready.set()
+
+@client.on(AnamEvent.SERVER_WARNING)
+async def on_warning(message: str) -> None:
+    print(f"Warning: {message}")
+
+@client.on(AnamEvent.CONNECTION_CLOSED)
+async def on_closed(code: str, reason: str | None) -> None:
+    print(f"Session ended: {reason or code}")
+```
+
+- `SESSION_READY` means the avatar is ready and your endpoint has accepted the stream. Anything it says before then could be lost.
+- `SERVER_WARNING` carries a message about a problem in a running session. You'll get one if the stream to your endpoint drops, and another when it's back.
+- `CONNECTION_CLOSED` says why the session ended.
+
+## Point Anam at the endpoint
+
+This is the only part that's about WHIP:
+
+```python
+options = SessionOptions(
+    egress=EgressOptions(
+        mode="whip",
+        whip=EgressWhipOptions(
+            url=os.environ["WHIP_URL"],
+            token=os.environ.get("WHIP_TOKEN") or None,
+        ),
+    ),
+)
+```
+
+The URL has to start with `https` and have a public address, so an endpoint on your laptop won't work without a tunnel. It also has to accept H.264 video and Opus audio. Anam sends the token as `Authorization: Bearer <token>`. If your provider puts the key in the URL instead, leave the token out.
+
+## Start the session
+
+Now we connect, wait until the avatar is ready, and have it say hello:
+
+```python
+async with client.connect(session_options=options) as session:
+    closed = asyncio.create_task(session.wait_until_closed())
+
+    # The endpoint has accepted the stream once the session is ready.
+    ready_task = asyncio.create_task(ready.wait())
+    await asyncio.wait({ready_task, closed}, return_when=asyncio.FIRST_COMPLETED)
+    if closed.done():
+        return
+
+    print("The avatar is live. Type a message and press Enter, or 'quit' to stop.")
+    await session.talk("Hi, I'm Robin, an AI presenter. Ask me anything.")
+```
+
+`talk` speaks the exact text you give it. We wait for either `ready` or `closed`, because a wrong stream key ends the session before it's ever ready.
+
+After that, each line you type goes to the language model as if a user had said it:
+
+```python
+lines: asyncio.Queue[str | None] = asyncio.Queue()
+loop = asyncio.get_running_loop()
+threading.Thread(target=read_lines, args=(loop, lines), daemon=True).start()
+
+while True:
+    next_line = asyncio.create_task(lines.get())
+    await asyncio.wait({next_line, closed}, return_when=asyncio.FIRST_COMPLETED)
+    if closed.done():
+        next_line.cancel()
+        return
+    text = next_line.result()
+    if text is None or text.strip().lower() == "quit":
+        return
+    if text.strip():
+        await session.send_message(text)
+```
+
+`read_lines` is a small function that runs `input()` in a thread, so waiting for you to type doesn't hold up the connection.
+
+Leave the viewer running and start the avatar in a second terminal:
+
+```bash
+uv run main.py
+```
+
+The avatar should appear in your browser and introduce itself. Type a question and press Enter to hear an answer. Type `quit` to stop.
+
+## Let people talk to it
+
+We've used text to keep things short. For speech, pass audio to `session.send_user_audio()` as 16-bit PCM, and Anam works out what was said and when the person has finished. That audio can come from a phone call, a browser, or a track in the same LiveKit room. The SDK doesn't record from a microphone for you.
+
+If you have your own language model or voice, WHIP works with those too. Set `llm_id="CUSTOMER_CLIENT_V1"` and [send your model's text](/cookbook/python-byo-llm), or [send finished audio](/cookbook/python-audio-passthrough-tts). The `egress` settings stay the same.
+
+## Switch to another provider
+
+Change `WHIP_URL` and `WHIP_TOKEN`. Nothing in `main.py` is specific to LiveKit.
+
+Twitch takes WHIP as well. The address streaming tools use is `https://g.webrtc.live-video.net:4443/v2/offer`, with your Twitch stream key as the token. We couldn't find a page from Twitch that documents that address and we haven't tried this script with it, so test it on a spare channel first. Going live there is public straight away.
+
+## If something doesn't work
+
+- **"The session failed: ... Invalid request"**: Anam didn't accept a setting, and the line after it says which. If it's the WHIP URL, check that you copied the whole line and that it starts with `https`.
+- **The session ends before the avatar is live**: the message says whether Anam couldn't reach the endpoint or the endpoint refused the token. Run `livekit_ingress.py` again and compare the two lines with your `.env`.
+- **The avatar is live but the page is empty**: check that `watch.py` and `livekit_ingress.py` are using the same LiveKit project, then click **Watch** again after a refresh.
+- **The picture freezes, then comes back**: the stream to your endpoint dropped. Anam tries to reconnect for a short while. If it can't, the session ends.
+
+You can also find the session in [Anam Lab](https://lab.anam.ai/sessions), with the reason it ended.
+
+## Clean up
+
+Sessions use your Anam minutes for as long as they run, whether or not anyone is watching. This one can't run for more than 10 minutes because of `max_session_length_seconds`, and your plan may end it sooner.
+
+When you're done with the endpoint, delete it so the stream key stops working:
+
+```bash
+uv run livekit_ingress.py --delete
+```
