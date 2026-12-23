@@ -1,0 +1,463 @@
+---
+title: Give your persona an MCP server
+description: "Build a small MCP server with one read tool and one write tool, connect it to an Anam persona in Lab or through the API, and make each session act as the signed-in user."
+tags: [tools, javascript, agents, nextjs, mcp]
+difficulty: intermediate
+sdk: javascript
+date: 2026-12-23
+authors: [smidge]
+authorNames: { smidge: Harry Smaje }
+---
+
+# Give your persona an MCP server
+
+An MCP server offers a set of tools that a language model can call. If your product already has one, your Anam persona can use the same tools in a live conversation, and you don't have to describe each endpoint again.
+
+We'll build a booking assistant for a made-up yoga studio. Robin, the persona, can look up your classes and move one to another time. The app has two users, and Robin should only ever see the bookings of whoever is signed in, so we'll send that person's own token with each session.
+
+The complete code is at [examples/mcp-server-nextjs](https://github.com/anam-org/anam-cookbook/tree/main/examples/mcp-server-nextjs).
+
+## Prerequisites
+
+- Node.js 22.18 or later and pnpm 10.26 or later
+- An API key from [Anam Lab](https://lab.anam.ai)
+- A way to give your local server a public `https` address. We'll use [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), which needs no account for this.
+
+MCP server tools also have to be available to your organization. To check, open a persona in Lab and select **Tools**, then **Add tool**. If **MCP server** isn't in the list, email [support@anam.ai](mailto:support@anam.ai) to ask for access.
+
+## Run the example
+
+```bash
+git clone https://github.com/anam-org/anam-cookbook.git
+cd anam-cookbook/examples/mcp-server-nextjs
+pnpm install
+cp .env.example .env.local
+```
+
+Anam's servers call your MCP server directly, so `localhost` won't work. Open a second terminal, start a tunnel, and leave it running:
+
+```bash
+cloudflared tunnel --url http://localhost:3000
+```
+
+It prints an address ending in `trycloudflare.com`. Put that in `.env.local` with `/api/mcp` on the end:
+
+```bash
+ANAM_API_KEY=your_anam_api_key
+APP_SECRET=your_random_secret
+MCP_SERVER_URL=https://your-tunnel.trycloudflare.com/api/mcp
+```
+
+`APP_SECRET` signs the tokens. You can generate one with:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Start the app:
+
+```bash
+pnpm dev
+```
+
+Before you talk to Robin, open a third terminal and check that the MCP server answers at its public address:
+
+```bash
+pnpm check-mcp
+```
+
+You should see `Tools: list_bookings, move_booking`, then Ada's bookings. Now open [localhost:3000](http://localhost:3000), click **Sign in as Ada**, then **Talk to Robin**, and allow the microphone. Try "What have I got booked?" and then "Can you move my morning class to Thursday?" Once you agree, the list on the page changes too.
+
+Sign in as Sam and ask the same thing. Robin should only know about Sam's Saturday class.
+
+## Write the tools
+
+The two operations live in `src/lib/bookings.ts`. The first one reads:
+
+```typescript
+export function listBookings(userId: string) {
+  return bookings
+    .filter((booking) => booking.userId === userId)
+    .map((booking) => {
+      const { className, when } = findSlot(booking.slotId);
+      return {
+        bookingId: booking.id,
+        className,
+        when,
+        canMoveTo: slots
+          .filter((slot) => slot.className === className && slot.id !== booking.slotId)
+          .map((slot) => ({ slotId: slot.id, when: slot.when })),
+      };
+    });
+}
+```
+
+It returns the times each class could move to as well as the booking itself. Robin then has real options to offer, along with the IDs needed to pick one.
+
+The second one writes:
+
+```typescript
+/** Moves one of this user's bookings. Throws a message the persona can read out. */
+export function moveBooking(userId: string, bookingId: string, slotId: string) {
+  const booking = bookings.find((item) => item.id === bookingId && item.userId === userId);
+  if (!booking) throw new Error("This person has no booking with that ID.");
+
+  const slot = slots.find((item) => item.id === slotId);
+  if (!slot || slot.className !== findSlot(booking.slotId).className) {
+    throw new Error("That class doesn't run at that time.");
+  }
+  booking.slotId = slot.id;
+  return { bookingId, className: slot.className, when: slot.when };
+}
+```
+
+Both take a `userId` first, and `moveBooking` won't touch a booking that belongs to someone else. The language model never chooses that ID, as we'll see in a moment.
+
+Now we can offer them as MCP tools. This is `src/lib/mcp-server.ts`:
+
+```typescript
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { listBookings, moveBooking } from "@/lib/bookings";
+
+const text = (value: unknown) => ({
+  content: [{ type: "text" as const, text: JSON.stringify(value) }],
+});
+
+/** An MCP server that can only see and change one user's bookings. */
+export function createMcpServer(userId: string) {
+  const server = new McpServer({ name: "harbour-yoga", version: "1.0.0" });
+
+  server.registerTool(
+    "list_bookings",
+    {
+      description:
+        "The signed-in person's yoga bookings, with the other times each class runs. Call this before answering a question about their bookings and before moving one.",
+      annotations: { readOnlyHint: true },
+    },
+    async () => text(listBookings(userId)),
+  );
+
+  server.registerTool(
+    "move_booking",
+    {
+      description:
+        "Moves one of the signed-in person's bookings to another time. Only call it after they have agreed to the new time.",
+      inputSchema: {
+        bookingId: z.string().describe("A bookingId from list_bookings"),
+        slotId: z.string().describe("A slotId from that booking's canMoveTo"),
+      },
+      annotations: { destructiveHint: false, idempotentHint: true },
+    },
+    async ({ bookingId, slotId }) => text(moveBooking(userId, bookingId, slotId)),
+  );
+
+  return server;
+}
+```
+
+The model reads each tool's name, description and input schema, so that's where you say when to use it. When `moveBooking` throws, the MCP SDK sends the error's message back as the tool's result. Robin can then explain the problem or try something else.
+
+Keep the results short. The model has to read all of it before it can speak, and Anam cuts a tool result at 16,000 characters.
+
+## Serve them over HTTP
+
+Anam connects to remote MCP servers that use the Streamable HTTP transport. In Next.js that's one route, `src/app/api/mcp/route.ts`:
+
+```typescript
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { createMcpServer } from "@/lib/mcp-server";
+import { readToken } from "@/lib/tokens";
+
+// Anam calls this route, not the browser, so there is no cookie to read. The
+// Authorization header says which user the call is for.
+export async function POST(request: Request) {
+  const token = request.headers.get("authorization")?.replace(/^Bearer /i, "");
+  const userId = readToken(token, "mcp");
+  if (!userId) return Response.json({ error: "Invalid or expired token" }, { status: 401 });
+
+  // A new server for every request keeps users apart and needs no shared state.
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+  });
+  await createMcpServer(userId).connect(transport);
+  return transport.handleRequest(request);
+}
+```
+
+The user comes from the token, and we build a server that's tied to that user. Neither tool has a user ID in its inputs, so nothing said in the conversation can switch Robin to another account.
+
+The token itself is a signed note that says who the user is, what it's for, and when it runs out. Here is `src/lib/tokens.ts`:
+
+```typescript
+// Server only. Signs short-lived tokens that say who the user is.
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+/** "app" is the browser's sign-in cookie. "mcp" is what Anam sends to the MCP server. */
+type Audience = "app" | "mcp";
+
+function sign(payload: string) {
+  const secret = process.env.APP_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error("Set APP_SECRET to at least 32 random characters.");
+  }
+  return createHmac("sha256", secret).update(payload).digest("base64url");
+}
+
+export function createToken(userId: string, audience: Audience, minutes: number) {
+  const claims = { userId, audience, expires: Date.now() + minutes * 60_000 };
+  const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  return `${payload}.${sign(payload)}`;
+}
+
+/** Returns the user ID, or null if the token is forged, expired or for something else. */
+export function readToken(token: string | undefined, audience: Audience): string | null {
+  const [payload, signature] = token?.split(".") ?? [];
+  if (!payload || !signature) return null;
+
+  const expected = Buffer.from(sign(payload));
+  const actual = Buffer.from(signature);
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+
+  const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
+  return claims.audience === audience && claims.expires > Date.now() ? claims.userId : null;
+}
+```
+
+The `audience` stops a token being used for the wrong thing. Someone who copies their own sign-in cookie can't use it to call the MCP server. If your app already issues access tokens for its API, use those instead.
+
+## Start a session for the signed-in user
+
+When someone clicks **Talk to Robin**, the browser asks your server for a session token. Your server knows who is signed in, so it makes an MCP token for them and includes the MCP server in `personaConfig.tools`. This is `src/app/api/session-token/route.ts`:
+
+```typescript
+import { buildSystemPrompt, persona } from "@/config/persona";
+import { currentUser } from "@/lib/session";
+import { createToken } from "@/lib/tokens";
+
+const unavailable = () =>
+  Response.json({ error: "The assistant is unavailable right now." }, { status: 502 });
+
+export async function POST() {
+  const user = await currentUser();
+  if (!user) return Response.json({ error: "Sign in first." }, { status: 401 });
+
+  // The token has to last as long as the call, or the tools stop working partway.
+  const minutes = persona.maxSessionLengthSeconds / 60 + 10;
+  const mcpToken = createToken(user.id, "mcp", minutes);
+
+  try {
+    const response = await fetch("https://api.anam.ai/v1/auth/session-token", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${process.env.ANAM_API_KEY}`,
+      },
+      body: JSON.stringify({
+        // The SDK retries a failed start, so allow three.
+        maxSessions: 3,
+        personaConfig: {
+          ...persona,
+          systemPrompt: buildSystemPrompt(user.name),
+          initialMessage: `Hi ${user.name}, I'm Robin, Harbour Yoga's AI assistant. Want to check or move a booking?`,
+          tools: [
+            {
+              type: "server",
+              subtype: "mcp",
+              name: "bookings",
+              description: "Harbour Yoga's booking system",
+              url: process.env.MCP_SERVER_URL,
+              headers: { Authorization: `Bearer ${mcpToken}` },
+              allowedTools: ["list_bookings", "move_booking"],
+              toolTimeoutSeconds: 10,
+            },
+          ],
+        },
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      // Anam says what was wrong, such as FEATURE_NOT_ENABLED. Keep it in your logs.
+      console.error("Anam refused the session token:", response.status, await response.text());
+      return unavailable();
+    }
+    const { sessionToken } = await response.json();
+    return Response.json({ sessionToken });
+  } catch (error) {
+    console.error("Couldn't reach Anam:", error);
+    return unavailable();
+  }
+}
+```
+
+The browser only gets the session token. The API key stays on your server, and Anam holds the MCP token encrypted and sends it only to your MCP server.
+
+A few things matter in that request:
+
+- `allowedTools` lists the tools the persona may call, spelled the way the server spells them. If you add a tool to the server later, Robin can't use it until you add it here.
+- Send the whole persona, including `voiceId` and `llmId`. With only a `personaId`, Anam starts the saved persona with its saved tools, and refuses the request because the tool you sent wouldn't be used.
+- The MCP token has to outlive the call. Ours lasts 20 minutes because no call can run for more than 10. Your plan may end them sooner.
+
+The rest of the persona is in `src/config/persona.ts`:
+
+```typescript
+export const persona = {
+  name: "Robin",
+  avatarId: "edf6fdcb-acab-44b8-b974-ded72665ee26", // Mia
+  avatarModel: "cara-4.1-express", // MCP server tools need a Cara 4 model.
+  voiceId: "6bfbe25a-979d-40f3-a92b-5394170af54b", // Cara
+  llmId: "65421f1c-c7de-4bc4-ac27-d171c16ef41f", // Qwen 3.8 27b
+  maxSessionLengthSeconds: 10 * 60,
+};
+
+export function buildSystemPrompt(userName: string) {
+  return `You are Robin, an AI assistant for Harbour Yoga, on a video call with ${userName}. Speak in one or two short, friendly sentences. Never use lists or markdown, and never read out IDs.
+
+Use list_bookings for any question about ${userName}'s bookings. Never guess a class or a time.
+To move a booking, call list_bookings, offer the times in canMoveTo, and wait for ${userName} to choose. Say the class and the new time back, and only call move_booking once they agree. Then say what changed.
+Before a tool call, say a short phrase such as "Let me check that."
+If a tool fails or you have no booking tools, say you can't get to the bookings right now.`;
+}
+```
+
+MCP tools need a Cara 4 avatar model. A session on Cara 3 starts without them and doesn't warn you. They also need Anam to call the language model, so they won't work if your own code runs it, or in an ElevenLabs agent session.
+
+The prompt asks Robin to get a yes before moving anything. That's worth having, but a model can still get it wrong. For anything you can't undo, such as a payment, make your MCP server require a confirmation that the model can't give by itself.
+
+## Follow the tool calls in the browser
+
+The JavaScript SDK reports each tool call. In `src/components/Assistant.tsx` we listen for two events:
+
+```typescript
+// A session still starts when Anam can't reach the MCP server. It just has
+// no tools, and this event says why.
+client.addListener(AnamEvent.SERVER_WARNING, (message: string) => {
+  if (isCurrent()) setWarning(message);
+});
+
+// Show the new time as soon as the persona has moved a booking.
+client.addListener(AnamEvent.TOOL_CALL_COMPLETED, (event) => {
+  if (isCurrent() && event.toolSubtype === "mcp" && event.toolName === "move_booking") {
+    router.refresh();
+  }
+});
+```
+
+If your tunnel is down or the token is wrong, the call still starts and Robin still talks, but without any tools. `SERVER_WARNING` tells you why, so the page keeps that message on screen after the call ends.
+
+## Save the MCP server instead
+
+You don't have to send the server with each session. If everyone should see the same data, such as opening hours or a product catalogue, save it once and attach it to a persona.
+
+A saved server uses one identity for every conversation. With the tokens in this example, anyone who talks to the persona would be reading Ada's bookings, so only do this with test data here.
+
+You'll need a token that lasts longer than a call. This prints one for Ada that works for a day:
+
+```bash
+pnpm -s mcp-token ada
+```
+
+### In Lab
+
+1. Open your persona, select **Tools**, then **Add tool**, and choose **MCP server**.
+2. Paste your `MCP_SERVER_URL` into **Server URL**. Lab checks how the server signs in.
+3. Add a header named `Authorization` with the value `Bearer`, a space, and the token.
+4. Select **Connect**. Lab lists the server's tools, and you can pick which ones to allow with **Choose tools**.
+5. Select **Add tool**, then **Publish**.
+
+Check that the persona uses a Cara 4 model and that its prompt says when to use the tools.
+
+### Through the API
+
+The same thing takes five requests, and you'll need `jq`. Start in the example's folder with your settings and a small helper that shows Anam's message if a request fails:
+
+```bash
+export ANAM_API_KEY=your_anam_api_key
+export MCP_SERVER_URL=https://your-tunnel.trycloudflare.com/api/mcp
+MCP_TOKEN=$(pnpm -s mcp-token ada)
+
+anam() {
+  curl -sS --fail-with-body \
+    -H "Authorization: Bearer $ANAM_API_KEY" \
+    -H "Content-Type: application/json" "$@"
+}
+```
+
+First save the connection:
+
+```bash
+CONNECTION=$(anam https://api.anam.ai/v1/mcp-servers --data-binary @- <<EOF
+{
+  "name": "Harbour Yoga",
+  "url": "$MCP_SERVER_URL",
+  "auth": {
+    "type": "headers",
+    "headers": { "Authorization": "Bearer $MCP_TOKEN" }
+  }
+}
+EOF
+)
+CONNECTION_ID=$(jq -r '.id // empty' <<< "$CONNECTION")
+echo "$CONNECTION"
+```
+
+Anam hasn't contacted your server yet. This request does, and it prints the tools it found:
+
+```bash
+anam -X POST "https://api.anam.ai/v1/mcp-servers/${CONNECTION_ID:?}/tools/refresh" | jq
+```
+
+Next, create a tool that allows both of them:
+
+```bash
+TOOL=$(anam https://api.anam.ai/v1/tools --data-binary @- <<EOF
+{
+  "name": "bookings",
+  "description": "Harbour Yoga's booking system",
+  "type": "SERVER_MCP",
+  "config": {
+    "connectionId": "${CONNECTION_ID:?}",
+    "allowedTools": ["list_bookings", "move_booking"]
+  }
+}
+EOF
+)
+TOOL_ID=$(jq -r '.id // empty' <<< "$TOOL")
+echo "$TOOL"
+```
+
+Now attach it to a persona. If you don't have the persona's ID, list yours:
+
+```bash
+anam https://api.anam.ai/v1/personas | jq '.data[] | { id, name }'
+```
+
+`toolIds` replaces the persona's whole list of tools, so we read the ones it already has and add ours to the end. The `&&` makes sure nothing is changed if the read fails:
+
+```bash
+PERSONA_ID=your_persona_id
+
+PERSONA=$(anam "https://api.anam.ai/v1/personas/$PERSONA_ID") &&
+  TOOL_IDS=$(jq -c --arg id "${TOOL_ID:?}" \
+    '{ toolIds: ([.tools[]._toolId] + [$id]) }' <<< "$PERSONA") &&
+  anam -X PUT "https://api.anam.ai/v1/personas/$PERSONA_ID" -d "$TOOL_IDS" |
+  jq '.tools[].name'
+```
+
+Sessions that start with that `personaId` now have the tools. When the token runs out, send a new one with `PATCH /v1/mcp-servers/{id}`. You can't change a connection's URL, so if your tunnel gets a new address, make a new connection.
+
+## If something doesn't work
+
+- **`pnpm check-mcp` fails.** Check that the tunnel and `pnpm dev` are both running. A new tunnel has a new address, so update `MCP_SERVER_URL` and restart the app.
+- **"The assistant is unavailable right now."** Look at the terminal running `pnpm dev`. `FEATURE_NOT_ENABLED` means your organization doesn't have MCP server tools yet. `INVALID_MCP_CONFIG` means something in the tool is wrong, such as a URL that isn't `https`.
+- **Robin says the bookings aren't available.** Read the warning under the button. Anam waits 3 seconds for your server when a session starts, then carries on without its tools.
+- **A tool call takes too long.** Anam waits 10 seconds for each one here. If a write times out, it may still have happened, so make your write tools safe to run twice. Moving a booking to the same time twice changes nothing.
+
+## Before you go live
+
+The sign-in in this example trusts whoever clicks the button. Swap `currentUser()` in `src/lib/session.ts` for your own auth, and limit how many calls each user can start.
+
+You won't need the tunnel, because `MCP_SERVER_URL` will be your deployed app's address. You can delete `src/proxy.ts` too. It's only there to stop the tunnel from exposing the rest of your development server.
+
+The [MCP server tools guide](https://anam.ai/docs/personas/tools/mcp-tools) covers OAuth, limits and every error code.
