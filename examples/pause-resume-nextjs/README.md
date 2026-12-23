@@ -37,6 +37,8 @@ npm run dev
 
 4. Open [http://localhost:3000](http://localhost:3000) in your browser.
 
+This is a local demo. The session-token endpoint has no authentication or usage limits. Do not expose it publicly until you add both; anyone who can reach it can create sessions charged to your Anam account.
+
 ## Customizing your persona
 
 Edit `src/config/persona.ts` to customize your avatar:
@@ -50,7 +52,7 @@ export const personaConfig = {
   voiceId: "6bfbe25a-979d-40f3-a92b-5394170af54b",
 
   // LLM - the AI model powering conversations
-  llmId: "0934d97d-0c3a-4f33-91b0-5e136a0ef466",
+  llmId: "a7cf662c-2ace-4de1-a21e-ef0fbf144bb7",
 
   // System prompt - defines personality and behavior
   systemPrompt: `You are a friendly AI assistant.`,

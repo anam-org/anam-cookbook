@@ -63,7 +63,8 @@ export function AssistantDock() {
       const startPath = location.pathname;
       const token = await fetchSessionToken(attempt.signal);
       if (attempt.signal.aborted) return;
-      client = createClient(token);
+      // The token starts one session, so a retry with it would be refused.
+      client = createClient(token, { api: { retry: { maxAttempts: 1 } } });
       clientRef.current = client;
 
       // Ending the call aborts attempt.signal, which stops any tool work

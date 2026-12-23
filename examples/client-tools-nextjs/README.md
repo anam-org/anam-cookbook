@@ -24,8 +24,10 @@ pnpm dev
 
 4. Open [http://localhost:3000](http://localhost:3000) and start a conversation. Try saying "Show me the pricing page" or "Take me to features".
 
+This is a local demo. The session-token endpoint has no authentication or usage limits. Do not expose it publicly until you add both; anyone who can reach it can create sessions charged to your Anam account.
+
 ## How it works
 
 The example uses inline tools defined in `src/config/persona.ts`. When creating a session token, we include the tools directly in the persona configuration. This approach is simpler than pre-creating tools in Anam Lab because everything is defined in code.
 
-The `navigate_to_page` tool is defined with an enum of valid pages. When the LLM decides to call this tool, the SDK emits a `CLIENT_TOOL_EVENT_RECEIVED` event that our component handles to navigate the user.
+The `navigate_to_page` tool is defined with an enum of valid pages. When the LLM decides to call this tool, the SDK runs the handler that `AnamProvider` registers with `registerToolCallHandler()`, which navigates the user.

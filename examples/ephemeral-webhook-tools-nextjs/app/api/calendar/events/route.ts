@@ -22,7 +22,8 @@ export async function POST(req: NextRequest) {
   const { title, start, end, timezone, notes } = body;
 
   if (!title || !start || !end || !timezone) {
-    return NextResponse.json({ error: "invalid params" }, { status: 400 });
+    // Status 200: Anam doesn't show the LLM the body of a 4xx or 5xx
+    return NextResponse.json({ error: "title, start, end and timezone are all required" });
   }
 
   const calendar = await getCalendarClient(userId);

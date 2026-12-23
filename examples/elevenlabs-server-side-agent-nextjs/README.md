@@ -30,13 +30,13 @@ Client (Anam JS SDK) ──WebRTC──▶ Anam ◀──WebSocket──▶ Elev
 
 ## Setup
 
-You need Node.js 20.9 or newer, an Anam API key, and an ElevenLabs account with a configured conversational agent.
+You need Node.js 20.9 or newer, pnpm 10 or newer, an Anam API key, and an ElevenLabs account with a configured conversational agent.
 
 ### Configure an ElevenLabs agent
 
 1. Go to [elevenlabs.io](https://elevenlabs.io) → **Agents** → **Create Agent**
 2. Configure your agent's system prompt and personality
-3. Under **Agent Voice**, select **V3 Conversational** as the TTS model (enables expressive mode)
+3. Under **Agent Voice**, select **Eleven v4 Turbo** as the TTS model (enables expressive mode)
 4. Copy the **Agent ID**
 
 ### Enable Director Notes
@@ -81,9 +81,9 @@ The integration maps these ElevenLabs tags:
 | `angry` | `[angrily]`, `[furious]`, `[intensely]` |
 | `distressed` | `[nervous]`, `[fearful]`, `[scared]` |
 
-This table is the complete alias list that Anam recognizes. ElevenLabs supports other audio tags, but Anam does not map them to Director Notes. Recognized tags are removed from the visible transcript. Other bracketed tags remain ordinary text.
+This table is the complete alias list that Anam recognizes. Anam's own cue names in the left column also work as tags, for example `[happy]`, `[sad]` or `[curious]`. ElevenLabs supports other audio tags, but Anam does not map them to Director Notes. Recognized tags are removed from the visible transcript. Other bracketed tags remain ordinary text.
 
-The page listens for `DIRECTOR_NOTE_CUE_APPLIED` and shows the normalized cue, such as `laughter`, when the avatar applies it. See the [Anam Director Notes docs](https://anam.ai/docs/personas/director-notes) for cue configuration and the [ElevenLabs Expressive mode docs](https://elevenlabs.io/docs/eleven-agents/customization/voice/expressive-mode) for v3 voice behavior.
+The page listens for `DIRECTOR_NOTE_CUE_APPLIED` and shows the normalized cue, such as `laughter`, when the avatar applies it. See the [Anam Director Notes docs](https://anam.ai/docs/personas/director-notes) for cue configuration and the [ElevenLabs Expressive mode docs](https://elevenlabs.io/docs/eleven-agents/customization/voice/expressive-mode) for how expressive voices behave.
 
 ### Add the client tool
 
@@ -136,7 +136,7 @@ Every session uses minutes on your Anam account and your ElevenLabs agent, so `/
 - It rejects requests that a browser sent from another site. The request's `Origin`, including scheme and port, must match the site.
 - It requires a start ticket signed with `SESSION_SECRET`. The browser gets one from a server action (`src/app/actions.ts`) just before each start; tickets work once, within two minutes.
 - It limits starts to 6 per visitor in 10 minutes, 30 per visitor a day and 500 for the whole site a day (`src/lib/rate-limit.ts`). A visitor is an ID in an httpOnly cookie. A script can drop the cookie, so the site-wide cap is what bounds the number of starts. Tune the limits to your traffic.
-- The session token it returns allows 3 session starts (the SDK retries a failed start up to 3 times) and must be used within 5 minutes. So the site cap bounds a day at 1,500 sessions. It doesn't limit minutes: to cap how long each session runs, add `maxSessionLengthSeconds` to `personaConfig` in the route.
+- The session token it returns allows 3 session starts (the SDK tries to start up to 3 times in all) and must be used within 5 minutes. So the site cap bounds a day at 1,500 sessions. It doesn't limit minutes: to cap how long each session runs, add `maxSessionLengthSeconds` to `personaConfig` in the route.
 
 The checks live in `src/lib/session-auth.ts` and `src/lib/rate-limit.ts`. Both import `server-only`, so the build fails if a client component imports them. These checks stop other websites from using the route from their visitors' browsers and cap how many conversations a script can start. They aren't user authentication: a script can still get a ticket from the server action. In a real app, check your own user session in the route and rate-limit per user.
 

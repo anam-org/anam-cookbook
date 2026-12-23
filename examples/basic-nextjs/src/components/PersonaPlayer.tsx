@@ -94,7 +94,7 @@ export function PersonaPlayer() {
 
   return (
     <div className="flex flex-col gap-6 w-full max-w-4xl mx-auto">
-      {/* Video container - 3:2 aspect ratio (720x480) */}
+      {/* Video container - 3:2 aspect ratio */}
       <div className="relative aspect-[3/2] bg-black rounded-lg overflow-hidden">
         <video
           id="avatar-video"

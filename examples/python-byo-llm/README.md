@@ -8,7 +8,7 @@ You run your own LLM; Anam handles TTS and avatar in a single pipeline. Send you
 
 ## Prerequisites
 
-- Python 3.10+
+- Python 3.11+
 - [uv](https://docs.astral.sh/uv/)
 - Anam API key from [lab.anam.ai](https://lab.anam.ai)
 - Avatar and voice IDs from [lab.anam.ai](https://lab.anam.ai)

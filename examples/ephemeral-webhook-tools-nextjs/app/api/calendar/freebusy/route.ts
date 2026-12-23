@@ -21,7 +21,8 @@ export async function POST(req: NextRequest) {
   const { window_start, window_end, duration_minutes, timezone } = body;
 
   if (!window_start || !window_end || typeof duration_minutes !== "number") {
-    return NextResponse.json({ error: "invalid params" }, { status: 400 });
+    // Status 200: Anam doesn't show the LLM the body of a 4xx or 5xx
+    return NextResponse.json({ error: "window_start, window_end and duration_minutes are all required" });
   }
 
   const calendar = await getCalendarClient(userId);

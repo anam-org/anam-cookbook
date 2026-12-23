@@ -48,19 +48,6 @@ function buildResumeContext(messages: TranscriptMessage[]) {
   ].join("\n");
 }
 
-function injectResumeContext(client: AnamClient, context: string) {
-  const contextClient = client as AnamClient & {
-    addContext?: (context: string) => void | Promise<void>;
-  };
-
-  if (typeof contextClient.addContext === "function") {
-    void contextClient.addContext(context);
-    return;
-  }
-
-  client.sendUserMessage(`Note to AI: ${context}`);
-}
-
 function upsertMessage(
   messages: TranscriptMessage[],
   incoming: TranscriptMessage
@@ -213,16 +200,13 @@ export function PauseResumePlayer() {
       client.addListener(AnamEvent.SESSION_READY, () => {
         setConnectionState("connected");
         setSessionCount((count) => count + 1);
+      });
 
+      // Context sent before the data channel opens is dropped without an error
+      client.addListener(AnamEvent.DATA_CHANNEL_OPEN, () => {
         const context = pendingResumeContextRef.current;
         pendingResumeContextRef.current = "";
-
-        if (context) {
-          window.setTimeout(() => {
-            if (!client.isStreaming()) return;
-            injectResumeContext(client, context);
-          }, 300);
-        }
+        if (context) client.addContext(context);
       });
 
       client.addListener(AnamEvent.MESSAGE_HISTORY_UPDATED, (history: Message[]) => {

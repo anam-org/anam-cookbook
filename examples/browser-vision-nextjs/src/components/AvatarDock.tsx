@@ -62,6 +62,13 @@ export function AvatarDock() {
       });
 
       await client.streamToVideoElement("avatar-video");
+      // stopStreaming() does nothing while a session is starting, so if the
+      // dock unmounted meanwhile, stop the session now.
+      if (attempt.signal.aborted) {
+        void client.stopStreaming().catch((error) => {
+          console.error("Couldn't stop the avatar session", error);
+        });
+      }
     } catch (err) {
       if (attempt.signal.aborted) return;
       cleanup();

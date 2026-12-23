@@ -102,7 +102,7 @@ def get_pcm_from_elevenlabs(text: str, voice_id: str, api_key: str) -> bytes:
     response = client.text_to_speech.convert(
         text=text,
         voice_id=voice_id,
-        model_id="eleven_turbo_v2_5",
+        model_id="eleven_flash_v2_5",
         output_format="pcm_24000",
     )
     if isinstance(response, bytes):
@@ -196,7 +196,7 @@ async def run(
 
         # Wait for playback to finish, then extra time before stopping session
         duration_sec = len(pcm_bytes) / (24000 * 2)
-        await asyncio.sleep(duration_sec + 10.0)
+        await asyncio.sleep(duration_sec + 5.0)
 
     display.stop()
     audio_player.stop()
@@ -211,7 +211,7 @@ def main() -> None:
     parser.add_argument(
         "--voice",
         default=os.environ.get("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL"),
-        help="ElevenLabs voice ID (default: Rachel)",
+        help="ElevenLabs voice ID (default: Sarah)",
     )
     args = parser.parse_args()
 

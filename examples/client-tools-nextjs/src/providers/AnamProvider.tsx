@@ -15,7 +15,7 @@ import {
   AnamEvent,
   ConnectionClosedCode,
 } from "@anam-ai/js-sdk";
-import type { AnamClient, ClientToolEvent } from "@anam-ai/js-sdk";
+import type { AnamClient, ToolCallStartedPayload } from "@anam-ai/js-sdk";
 
 type ConnectionState = "idle" | "connecting" | "connected" | "error";
 
@@ -67,27 +67,22 @@ export function AnamProvider({ children }: AnamProviderProps) {
   const clientRef = useRef<AnamClient | null>(null);
 
   const handleToolEvent = useCallback(
-    (event: ClientToolEvent) => {
-      const { eventName, eventData } = event;
+    async ({ arguments: args }: ToolCallStartedPayload) => {
+      const page = String(args.page);
 
-      if (eventName === "navigate_to_page") {
-        const page = eventData.page as string;
-
-        if (!isValidPage(page)) {
-          console.error("Invalid page:", page);
-          return;
-        }
-
-        setLastToolCall(`Navigating to ${page}...`);
-
-        // Navigate after a brief delay so the user sees the feedback
-        setTimeout(() => {
-          const path = page === "home" ? "/" : `/${page}`;
-          router.push(path);
-          // Clear the tool call message after navigation
-          setTimeout(() => setLastToolCall(null), 1000);
-        }, 500);
+      if (!isValidPage(page)) {
+        throw new Error(`Invalid page: ${page}`);
       }
+
+      setLastToolCall(`Navigating to ${page}...`);
+
+      // Navigate after a brief delay so the user sees the feedback
+      setTimeout(() => {
+        const path = page === "home" ? "/" : `/${page}`;
+        router.push(path);
+        // Clear the tool call message after navigation
+        setTimeout(() => setLastToolCall(null), 1000);
+      }, 500);
     },
     [router]
   );
@@ -106,10 +101,9 @@ export function AnamProvider({ children }: AnamProviderProps) {
         setConnectionState("connected");
       });
 
-      client.addListener(
-        AnamEvent.CLIENT_TOOL_EVENT_RECEIVED,
-        handleToolEvent
-      );
+      client.registerToolCallHandler("navigate_to_page", {
+        onStart: handleToolEvent,
+      });
 
       client.addListener(AnamEvent.CONNECTION_CLOSED, (reason, details) => {
         if (reason !== ConnectionClosedCode.NORMAL) {

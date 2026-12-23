@@ -9,7 +9,7 @@ import {
 } from "@anam-ai/js-sdk";
 import type {
   AnamClient,
-  ClientToolEvent,
+  ToolCallStartedPayload,
   Message,
 } from "@anam-ai/js-sdk";
 import {
@@ -90,10 +90,8 @@ export function TransparentAvatarExperience() {
   const clientRef = useRef<AnamClient | null>(null);
   const restoreTimerRef = useRef<number | null>(null);
 
-  const handleToolEvent = useCallback((event: ClientToolEvent) => {
-    if (event.eventName !== "set_showcase_scene") return;
-
-    const requestedScene = event.eventData.scene;
+  const handleSceneTool = useCallback(async (payload: ToolCallStartedPayload) => {
+    const requestedScene = payload.arguments.scene;
     if (isSceneId(requestedScene)) {
       setScene(requestedScene);
     }
@@ -113,7 +111,9 @@ export function TransparentAvatarExperience() {
         setConnectionState("connected");
       });
       client.addListener(AnamEvent.MESSAGE_HISTORY_UPDATED, setMessages);
-      client.addListener(AnamEvent.CLIENT_TOOL_EVENT_RECEIVED, handleToolEvent);
+      client.registerToolCallHandler("set_showcase_scene", {
+        onStart: handleSceneTool,
+      });
       client.addListener(AnamEvent.CONNECTION_CLOSED, (reason, details) => {
         if (reason === ConnectionClosedCode.NORMAL) {
           setConnectionState("idle");
@@ -129,7 +129,7 @@ export function TransparentAvatarExperience() {
       setError(err instanceof Error ? err.message : "Failed to start session");
       setConnectionState("error");
     }
-  }, [handleToolEvent]);
+  }, [handleSceneTool]);
 
   const stopSession = useCallback(() => {
     clientRef.current?.stopStreaming();
