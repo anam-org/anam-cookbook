@@ -13,7 +13,7 @@ This is the example app for the **Ephemeral webhook tools with per-session signe
 ## Setup
 
 1. Copy `.env.example` to `.env.local` and fill in:
-   - **Anam** — get an API key at [lab.anam.ai](https://lab.anam.ai); fetch avatar/voice/LLM IDs as shown in the cookbook
+   - **Anam** — get an API key at [lab.anam.ai](https://lab.anam.ai); fetch avatar/voice/LLM IDs as shown in the cookbook. The avatar must support Cara-4.1 Express
    - **Google OAuth** — create a Web application client at [console.cloud.google.com](https://console.cloud.google.com/apis/credentials), enable the Google Calendar API, add `http://localhost:3000/api/auth/google/callback` as an authorized redirect URI, and request the `userinfo.email`, `calendar.events` and `calendar.freebusy` scopes
    - **`PRESIGN_SECRET`** — `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
    - **`PUBLIC_BASE_URL`** — must be a URL Anam can reach (see below)
