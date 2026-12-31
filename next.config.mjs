@@ -9,25 +9,21 @@ const nextConfig = {
   // those asset requests 404 instead of resolving to the correct build.
   // The origin-host leak in _next/static URLs is a weaker SEO signal
   // than the deploy-safety cost of removing deployment pinning.
+  // The recipes moved to the Anam docs, so every page here redirects there.
   async redirects() {
+    const docs = 'https://anam.ai/docs/cookbook';
     return [
-      {
-        source: '/',
-        destination: '/cookbook',
-        basePath: false,
-        permanent: false,
-      },
+      { source: '/', destination: `${docs}/overview`, basePath: false, permanent: true },
+      { source: '/', destination: `${docs}/overview`, permanent: true },
+      { source: '/topic/:slug', destination: `${docs}/overview`, permanent: true },
       // Client-side ElevenLabs recipes were removed in favour of the server-side integration.
       {
-        source: '/elevenlabs-conversational-agents',
-        destination: '/elevenlabs-server-side-agents',
+        source: '/:slug(elevenlabs-conversational-agents|elevenlabs-expressive-voice-agents)',
+        destination: `${docs}/elevenlabs-server-side-agents`,
         permanent: true,
       },
-      {
-        source: '/elevenlabs-expressive-voice-agents',
-        destination: '/elevenlabs-server-side-agents',
-        permanent: true,
-      },
+      // Recipe slugs only, so _next, robots.txt and sitemap.xml still work.
+      { source: '/:slug([a-z0-9-]+)', destination: `${docs}/:slug`, permanent: true },
     ];
   },
   pageExtensions: ['js', 'jsx', 'ts', 'tsx', 'md', 'mdx'],
